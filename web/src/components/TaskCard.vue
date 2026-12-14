@@ -30,6 +30,4 @@ function onDragStart(ev: DragEvent) {
 </template>
 
 <style scoped>
-.task-card { border: 1px solid #ccc; padding: 6px 8px; margin-bottom: 6px; background: #fff; }
-.due, .not-editable { color: #666; font-size: 0.8em; display: block; }
 </style>

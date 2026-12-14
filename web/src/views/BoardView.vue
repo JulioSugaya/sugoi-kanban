@@ -131,5 +131,4 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.columns { display: flex; gap: 8px; margin-top: 12px; }
 </style>

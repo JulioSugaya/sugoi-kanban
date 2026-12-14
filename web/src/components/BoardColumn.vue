@@ -24,5 +24,4 @@ const emit = defineEmits<{
 </template>
 
 <style scoped>
-.column { flex: 1; min-width: 0; padding: 8px; background: #f4f4f4; min-height: 120px; }
 </style>

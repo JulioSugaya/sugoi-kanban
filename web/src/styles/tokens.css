@@ -1,0 +1,41 @@
+/*
+ * Design tokens for Sugoi Kanban, inspired by https://tasksboard.com/app
+ *
+ * Observed on 2026-12-14 via WebFetch of https://tasksboard.com/app:
+ * the page is client-rendered (body only says "Please enable Javascript to
+ * use TasksBoard."), so almost nothing was visible. The only observed value
+ * is <meta name="theme-color" content="#131314">. No fonts, spacing, radius,
+ * shadow, card/column layout or dark-mode rules were observable.
+ *
+ * Everything below other than #131314 is therefore a neutral, conventional
+ * choice (system font stack, light surfaces, Google-blue accent), not a
+ * measured TasksBoard value. #131314 is used as the text and header color.
+ * Dark mode is intentionally omitted: the source gives no evidence of a
+ * dark/light switch (theme-color alone is not proof).
+ */
+:root {
+  --color-bg: #f1f3f4;
+  --color-surface: #ffffff;
+  --color-column: #e8eaed;
+  --color-text: #131314;
+  --color-text-muted: #5f6368;
+  --color-accent: #1a73e8;
+  --color-accent-contrast: #ffffff;
+  --color-border: #dadce0;
+  --color-danger: #b3261e;
+
+  --radius-sm: 4px;
+  --radius-md: 8px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+
+  --font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-size: 14px;
+
+  --shadow-card: 0 1px 2px rgba(19, 19, 20, 0.15), 0 1px 3px rgba(19, 19, 20, 0.1);
+  --gutter: 16px;
+}

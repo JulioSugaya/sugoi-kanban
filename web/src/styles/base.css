@@ -1,0 +1,114 @@
+*, *::before, *::after { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-family);
+  font-size: var(--font-size);
+  line-height: 1.4;
+  overflow-x: hidden;
+}
+
+h1, h2 { margin: 0; font-weight: 600; }
+h1 { font-size: 1.5rem; }
+h2 { font-size: 1rem; }
+
+main, .app-header {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: var(--space-4) var(--gutter);
+}
+.app-header { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); }
+a { color: var(--color-accent); }
+
+button, input, select {
+  font: inherit;
+  color: inherit;
+  border-radius: var(--radius-sm);
+}
+input:not([type='color']), select {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  padding: var(--space-2) var(--space-3);
+  max-width: 100%;
+}
+input[type='color'] { padding: 0; border: 1px solid var(--color-border); }
+input:focus-visible, select:focus-visible, button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+button {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  padding: var(--space-2) var(--space-3);
+  cursor: pointer;
+}
+button[type='submit'] {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-accent-contrast);
+}
+button:disabled { opacity: 0.6; cursor: default; }
+
+form { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin-top: var(--space-3); }
+label { display: flex; flex-direction: column; gap: var(--space-1); }
+[role='alert'], .error { color: var(--color-danger); margin: var(--space-2) 0; }
+.badge { background: var(--color-danger); color: #fff; border-radius: var(--radius-sm); padding: 0 var(--space-2); font-size: 0.85em; }
+
+.accounts { list-style: none; margin: var(--space-3) 0; padding: 0; }
+.account-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2);
+  background: var(--color-surface); border: 1px solid var(--color-border);
+  border-radius: var(--radius-md); padding: var(--space-2) var(--space-3); margin-bottom: var(--space-2);
+}
+.account-row .email { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
+/* Board */
+.columns {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+  align-items: start;
+}
+.column {
+  min-width: 0;
+  min-height: 120px;
+  padding: var(--space-2);
+  background: var(--color-column);
+  border-radius: var(--radius-md);
+}
+.column h2 { padding: var(--space-1) var(--space-1) var(--space-2); color: var(--color-text-muted); }
+/* Card left border color comes from inline style (account color); not set here. */
+.task-card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-card);
+  padding: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-2);
+  overflow-wrap: anywhere;
+}
+.task-card[draggable='true'] { cursor: grab; }
+.task-card .due, .task-card .not-editable { color: var(--color-text-muted); font-size: 0.85em; display: block; }
+
+/* Calendar */
+.nav { display: flex; align-items: center; gap: var(--space-3); margin: var(--space-3) 0; }
+.month-grid {
+  background: var(--color-surface);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.weekday { color: var(--color-text-muted); font-weight: 600; text-align: center; padding: var(--space-1); }
+.cell { border-color: var(--color-border); }
+.cell .num { color: var(--color-text-muted); font-size: 0.85em; }
+.chip { border-radius: var(--radius-sm); }
+
+@media (max-width: 800px) {
+  .columns { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 600px) {
+  .month-grid .cell { min-height: 56px; }
+  .month-grid .chip, .month-grid .more { font-size: 10px; }
+}

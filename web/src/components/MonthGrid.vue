@@ -51,7 +51,7 @@ const cells = computed(() => {
 
 <style scoped>
 .month-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
-.cell { min-height: 80px; border: 1px solid #ddd; padding: 2px; }
+.cell { min-height: 80px; border: 1px solid; padding: 2px; }
 .cell.blank { border-color: transparent; }
 .chip { font-size: 12px; padding: 1px 4px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .more { font-size: 12px; }
