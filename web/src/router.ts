@@ -20,7 +20,7 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
       { path: '/unavailable', name: 'unavailable', component: () => import('./views/UnavailableView.vue'), meta: { public: true } },
       { path: '/board', name: 'board', component: () => import('./views/PlaceholderView.vue'), props: { title: 'Board' } },
       { path: '/calendar', name: 'calendar', component: () => import('./views/PlaceholderView.vue'), props: { title: 'Calendar' } },
-      { path: '/accounts', name: 'accounts', component: () => import('./views/PlaceholderView.vue'), props: { title: 'Accounts' } },
+      { path: '/accounts', name: 'accounts', component: () => import('./views/AccountsView.vue') },
     ],
   })
 

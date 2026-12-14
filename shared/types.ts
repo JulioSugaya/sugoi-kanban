@@ -6,6 +6,8 @@ export interface AccountSummary {
   id: string;
   email: string;
   color: string;
+  /** True when Google rejected the stored refresh token; the account must be re-authorized. */
+  needsReconnect?: boolean;
 }
 
 export interface BoardCard {
