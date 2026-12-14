@@ -9,6 +9,12 @@ export interface AccountSummary {
 }
 
 export interface BoardCard {
+  /**
+   * Not unique on its own: UI keys must be accountId + id. A mapped task yields
+   * one copy per account, all sharing the local id; the per-account copies are
+   * intentional (each takes its own account's color). Unmapped tasks carry the
+   * Google task id instead of a local id.
+   */
   id: string;
   accountId: string;
   title: string;
