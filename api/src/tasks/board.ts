@@ -12,6 +12,7 @@ export interface BoardCard {
   due?: string;
   column: ColumnId;
   color: string;
+  tracked?: boolean;
 }
 
 export interface BoardDeps {
@@ -84,6 +85,7 @@ async function fetchAccountCards(
           ...(t.due ? { due: t.due } : {}),
           column,
           color: a.color,
+          ...(mapped ? { tracked: true } : {}),
         });
       }
       pageToken = res.data?.nextPageToken ?? undefined;

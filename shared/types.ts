@@ -23,6 +23,8 @@ export interface BoardCard {
   due?: string;
   column: ColumnId;
   color: string;
+  /** True when the card has a local task id (mapped task) and can be edited or moved; absent for untracked Google tasks. */
+  tracked?: boolean;
 }
 
 export interface AccountResult {

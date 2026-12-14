@@ -173,3 +173,19 @@ describe('calendar store', () => {
     expect(s.names).toEqual(['Home', 'New'])
   })
 })
+
+describe('board store: stale load guard', () => {
+  it('ignores a response whose calendar no longer matches the selection', async () => {
+    const s = useBoardStore()
+    let resolveHome!: (v: any) => void
+    m.getBoard.mockReturnValueOnce(new Promise((r) => (resolveHome = r)))
+    const home = s.load('Home')
+    m.getBoard.mockResolvedValueOnce({ cards: [card('a', 'work')], results: [] })
+    await s.load('Work')
+    resolveHome({ cards: [card('a', 'home')], results: [{ accountId: 'a', ok: false, error: 'x' }] })
+    await home
+    expect(s.calendar).toBe('Work')
+    expect(s.cards.map((c) => c.id)).toEqual(['work'])
+    expect(s.results).toEqual([])
+  })
+})

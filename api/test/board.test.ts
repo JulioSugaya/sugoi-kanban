@@ -83,6 +83,7 @@ describe("GET /api/board", () => {
     createTaskMapRepo(db).put("u1", { localId: "loc1", calendar: "Home", column: "blocked", googleIds: { a1: "g-a1", a2: "g-a2" } });
     const body = (await get()).json();
     expect(body.cards.every((c: { column: string; id: string }) => c.column === "blocked" && c.id === "loc1")).toBe(true);
+    expect(body.cards.every((c: { tracked?: boolean }) => c.tracked === true)).toBe(true);
   });
 
   it("falls back to done for completed unmapped tasks", async () => {
@@ -90,6 +91,7 @@ describe("GET /api/board", () => {
     const body = (await get()).json();
     const c = body.cards.find((c: { accountId: string }) => c.accountId === "a1");
     expect(c.column).toBe("done");
+    expect(c.tracked).toBeUndefined();
   });
 
   it("follows pagination", async () => {
