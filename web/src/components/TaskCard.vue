@@ -2,7 +2,11 @@
 import type { BoardCard } from '../api'
 
 const props = defineProps<{ card: BoardCard }>()
-const emit = defineEmits<{ (e: 'drag-start', card: BoardCard): void; (e: 'drag-end'): void }>()
+const emit = defineEmits<{ (e: 'drag-start', card: BoardCard): void; (e: 'drag-end'): void; (e: 'select', card: BoardCard): void }>()
+
+function onSelect() {
+  if (props.card.tracked) emit('select', props.card)
+}
 
 function onDragStart(ev: DragEvent) {
   if (!props.card.tracked) {
@@ -20,6 +24,10 @@ function onDragStart(ev: DragEvent) {
     class="task-card"
     :draggable="card.tracked ? 'true' : 'false'"
     :style="{ borderLeftStyle: 'solid', borderLeftWidth: '6px', borderLeftColor: card.color }"
+    :tabindex="card.tracked ? 0 : undefined"
+    :role="card.tracked ? 'button' : undefined"
+    @click="onSelect"
+    @keydown.enter.self="onSelect"
     @dragstart="onDragStart"
     @dragend="emit('drag-end')"
   >

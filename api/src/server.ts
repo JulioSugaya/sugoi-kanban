@@ -11,7 +11,7 @@ import { createGetUserId, SESSION_SECRET_MIN_LENGTH } from "./auth/session.js";
 import { registerAuthRoutes } from "./auth/routes.js";
 import { createGoogleExchange, decodeIdTokenEmail, registerOauthRoutes, type OauthDeps } from "./oauth.js";
 import { registerAccountRoutes } from "./accounts/routes.js";
-import { googleClientFactory, type CalendarDeps } from "./calendars/api.js";
+import { backfillAccountLists, googleClientFactory, type CalendarDeps } from "./calendars/api.js";
 import { registerCalendarRoutes } from "./calendars/routes.js";
 import { registerTaskWriteRoutes } from "./tasks/routes.js";
 import { registerBoardRoutes } from "./tasks/boardRoutes.js";
@@ -126,6 +126,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
         redirectUri: config.redirectUri,
       }),
     emailFromIdToken: deps.emailFromIdToken ?? decodeIdTokenEmail,
+    onAccountLinked: (uid, accountId) => backfillAccountLists(uid, accountId, { repo, db, makeClients }),
   });
   registerAccountRoutes(app, { repo, db, getUserId });
   registerCalendarRoutes(app, { repo, db, makeClients, getUserId });

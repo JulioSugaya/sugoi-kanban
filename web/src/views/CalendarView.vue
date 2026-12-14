@@ -83,6 +83,9 @@ onMounted(async () => {
         <option v-for="n in calendar.names" :key="n" :value="n">{{ n }}</option>
       </select>
       <p v-else>Create a calendar first</p>
+      <p v-if="!calendar.names.length" data-testid="empty-note">
+        Calendars are created with the form on this screen: enter a name and press Create.
+      </p>
       <form @submit.prevent="create">
         <input v-model="newName" data-testid="new-calendar" placeholder="Calendar name" aria-label="New calendar name" />
         <button type="submit" data-testid="create-calendar">Create</button>

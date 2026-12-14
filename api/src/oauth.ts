@@ -35,6 +35,11 @@ export interface OauthDeps {
   /** Extracts the email claim from an id_token (mocked in tests). */
   emailFromIdToken: (idToken: string) => string;
   newId?: () => string;
+  /**
+   * Called after a NEW account is stored (not on reconnect), e.g. to create the existing calendars' lists
+   * in it. A failure here is logged and never fails the link: task writes repair missing lists on demand.
+   */
+  onAccountLinked?: (uid: string, accountId: string) => Promise<unknown>;
 }
 
 export function buildAuthUrl(oauth: { clientId: string; redirectUri: string }, state: string): string {
@@ -115,6 +120,13 @@ export async function handleCallback(
     refreshToken: seal(tokens.refreshToken, deps.keyB64),
     needsReconnect: false,
   });
+  if (deps.onAccountLinked) {
+    try {
+      await deps.onAccountLinked(uid, accountId);
+    } catch (err) {
+      console.error(`account link follow-up failed: ${err instanceof Error ? err.name : typeof err}`);
+    }
+  }
   return { accountId, email };
 }
 

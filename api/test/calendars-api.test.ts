@@ -87,8 +87,9 @@ describe("createAppCalendar", () => {
     const out = await createAppCalendar("u1", "Work", deps());
     expect(out.results).toEqual([
       { accountId: "a1", ok: true },
-      { accountId: "a2", ok: false, error: "quota" },
+      { accountId: "a2", ok: false, error: "Google request failed" },
     ]);
+    expect(JSON.stringify(out)).not.toContain("quota");
     expect(stored("u1", "Work")).toEqual({ a1: "list-a1" });
   });
 
@@ -175,5 +176,20 @@ describe("routes", () => {
     }
     expect((await app.inject({ method: "POST", url: "/api/calendars" })).statusCode).toBe(400);
     expect(makeClients).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/calendars error hygiene (F6)", () => {
+  it("does not return Google's raw error text to the browser", async () => {
+    behaviors.a1 = async () => {
+      throw new Error("Quota exceeded for project 123456 secret-detail");
+    };
+    const app = Fastify();
+    registerCalendarRoutes(app, { ...deps(), getUserId: () => "u1", logError: () => undefined } as never);
+    const res = await app.inject({ method: "POST", url: "/api/calendars", payload: { name: "Work" } });
+    expect(res.statusCode).toBe(200);
+    expect(res.body).not.toContain("Quota");
+    expect(res.body).not.toContain("secret-detail");
+    expect(res.json().results[0]).toEqual({ accountId: "a1", ok: false, error: "Google request failed" });
   });
 });

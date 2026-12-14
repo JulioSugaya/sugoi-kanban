@@ -22,15 +22,32 @@ Check with `node --version` (should print v22.x).
 ## 2. Install dependencies
 
 ```sh
-cd api && npm install
-cd ../web && npm install
+# from the repository root
+(cd api && npm install)
+(cd web && npm install)
 ```
 
-## 3. Configure the API
+## 3. Google OAuth setup
+
+> **To verify:** the Google Cloud console steps below and the 7-day refresh-token expiry were written from general knowledge. They were not checked against the live console or current Google documentation, so menu names and limits may differ. Check them against Google's current docs.
+
+You need your own OAuth client; the Google client id and secret come from you, and the API will not start without them (next section).
+
+1. In the [Google Cloud Console](https://console.cloud.google.com/), create or pick a project.
+2. Enable the **Google Tasks API** (APIs and Services, Library). *(to verify)*
+3. Configure the **OAuth consent screen** and keep its publishing status at **Testing**. *(to verify)*
+4. Under Audience (Test users), add every Google account you intend to link. Accounts not listed cannot sign in. *(to verify)*
+5. Create credentials: **OAuth client ID**, application type **Web application**. *(to verify)*
+6. Add this Authorized redirect URI exactly: `http://localhost:5173/api/oauth/callback`
+7. Keep the client id and secret at hand: you paste them into `api/.env` in the next section.
+
+The app requests only the Tasks scope plus `openid email`. While the consent screen is in Testing, Google is expected to expire refresh tokens after 7 days *(to verify)*; the app then marks the account "needs reconnect" and you reconnect it from the Accounts screen.
+
+## 4. Configure the API
 
 ```sh
-cd api
-cp .env.example .env
+# from the repository root
+cp api/.env.example api/.env
 ```
 
 `api/.env` is git-ignored. Never commit it. Fill in these values:
@@ -40,8 +57,8 @@ cp .env.example .env
 | `TOKEN_KEY` | Generate: `openssl rand -base64 32` |
 | `SESSION_SECRET` | Generate: `openssl rand -base64 32` |
 | `STATE_SECRET` | Generate: `openssl rand -base64 32` |
-| `GOOGLE_CLIENT_ID` | From you: the OAuth client you create in section 6 |
-| `GOOGLE_CLIENT_SECRET` | From you: the OAuth client you create in section 6 |
+| `GOOGLE_CLIENT_ID` | From you: the OAuth client you created in section 3 |
+| `GOOGLE_CLIENT_SECRET` | From you: the OAuth client you created in section 3 |
 
 Run the `openssl` command once per secret and paste each result into `.env`. Use a different value for each.
 
@@ -49,52 +66,38 @@ Keep `OAUTH_REDIRECT_URI=http://localhost:5173/api/oauth/callback` and `COOKIE_S
 
 Back up `TOKEN_KEY`: if it is lost or changed, every stored Google link becomes unreadable and the accounts must be linked again.
 
-## 4. Create a user
+## 5. Create a user
 
-From `api/`:
+From the repository root:
 
 ```sh
-npm run user:add -- <username>
+(cd api && npm run user:add -- <username>)
 ```
 
 You are prompted for a password (at least 8 characters). This is the login for the app itself, not a Google password.
 
-## 5. Run
+## 6. Run
 
 Two terminals.
 
 ```sh
-# Terminal 1: API on 127.0.0.1:3000
+# Terminal 1 (from the repository root): API on 127.0.0.1:3000
 cd api && npm run dev
 
-# Terminal 2: web app on port 5173
+# Terminal 2 (from the repository root): web app on port 5173
 cd web && npm run dev
 ```
 
-Open http://localhost:5173 and log in. Vite proxies `/api` to the API, so always use port 5173 in the browser.
+Open http://localhost:5173 and log in, then open Accounts and link each Google account. Vite proxies `/api` to the API, so always use port 5173 in the browser.
 
 The SQLite database is created at `api/data/sugoi.db` (git-ignored).
-
-## 6. Google OAuth setup
-
-You need your own OAuth client; the Google client id and secret come from you.
-
-1. In the [Google Cloud Console](https://console.cloud.google.com/), create or pick a project.
-2. Enable the **Google Tasks API** (APIs and Services, Library).
-3. Configure the **OAuth consent screen** and keep its publishing status at **Testing**.
-4. Under Audience (Test users), add every Google account you intend to link. Accounts not listed cannot sign in.
-5. Create credentials: **OAuth client ID**, application type **Web application**.
-6. Add this Authorized redirect URI exactly: `http://localhost:5173/api/oauth/callback`
-7. Copy the client id and secret into `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `api/.env`, then restart the API.
-8. In the app, open Accounts and link each Google account.
-
-The app requests only the Tasks scope plus `openid email`. While the consent screen is in Testing, Google expires refresh tokens after 7 days; the app then marks the account "needs reconnect" and you reconnect it from the Accounts screen.
 
 ## Tests and build
 
 ```sh
-cd api && npx vitest run && npx tsc --noEmit
-cd web && npx vitest run && npm run build
+# from the repository root
+(cd api && npx vitest run && npx tsc --noEmit)
+(cd web && npx vitest run && npm run build)
 ```
 
 `api/test/integration.test.ts` runs the whole flow (login, link account, calendar, task, board) against a temporary SQLite file with all Google calls stubbed; it needs no network or credentials.

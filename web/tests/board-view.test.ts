@@ -139,4 +139,77 @@ describe('BoardView', () => {
     await w.get('form').trigger('submit')
     expect(spy).toHaveBeenCalledWith({ title: 'Buy milk', due: '2026-12-25', column: 'doing' })
   })
+  describe('edit and delete', () => {
+    const cardWith = (w: Awaited<ReturnType<typeof mountView>>, text: string) =>
+      w.findAll('[data-testid="task-card"]').find((c) => c.text().includes(text))!
+
+    it('clicking a tracked card opens an edit form prefilled from the card', async () => {
+      const w = await mountView()
+      expect(w.find('[data-testid="edit-form"]').exists()).toBe(false)
+      await cardWith(w, 'Mapped one').trigger('click')
+      expect((w.get('[data-testid="edit-title"]').element as HTMLInputElement).value).toBe('Mapped one')
+      expect((w.get('[data-testid="edit-due"]').element as HTMLInputElement).value).toBe('2026-12-20')
+      expect((w.get('[data-testid="edit-column"]').element as HTMLSelectElement).value).toBe('todo')
+    })
+
+    it('submitting the edit calls updateTask with the local id and reloads the board', async () => {
+      m.updateTask.mockResolvedValue({ results: [{ accountId: 'a1', ok: true }] })
+      const w = await mountView()
+      await cardWith(w, 'Mapped one').trigger('click')
+      await w.get('[data-testid="edit-title"]').setValue('  Renamed ')
+      await w.get('[data-testid="edit-due"]').setValue('2026-12-31')
+      await w.get('[data-testid="edit-column"]').setValue('done')
+      m.getBoard.mockClear()
+      await w.get('[data-testid="edit-form"]').trigger('submit')
+      await flushPromises()
+      expect(m.updateTask).toHaveBeenCalledWith('L1', { title: 'Renamed', due: '2026-12-31', column: 'done' })
+      expect(m.getBoard).toHaveBeenCalledWith('Home')
+      expect(w.find('[data-testid="edit-form"]').exists()).toBe(false)
+    })
+
+    it('shows a fixed error and keeps the form when the edit fails', async () => {
+      m.updateTask.mockRejectedValue(new Error('SECRET raw'))
+      const w = await mountView()
+      await cardWith(w, 'Mapped one').trigger('click')
+      await w.get('[data-testid="edit-form"]').trigger('submit')
+      await flushPromises()
+      expect(w.get('[data-testid="board-footer"]').text()).toContain('That change could not be saved.')
+      expect(w.text()).not.toContain('SECRET')
+      expect(w.find('[data-testid="edit-form"]').exists()).toBe(true)
+    })
+
+    it('Delete asks for confirmation, then calls deleteTask and reloads', async () => {
+      m.deleteTask.mockResolvedValue({ results: [{ accountId: 'a1', ok: true }] })
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+      const w = await mountView()
+      await cardWith(w, 'Mapped one').trigger('click')
+      await w.get('[data-testid="edit-delete"]').trigger('click')
+      await flushPromises()
+      expect(confirm).toHaveBeenCalledTimes(1)
+      expect(m.deleteTask).not.toHaveBeenCalled()
+      m.getBoard.mockClear()
+      await w.get('[data-testid="edit-delete"]').trigger('click')
+      await flushPromises()
+      expect(m.deleteTask).toHaveBeenCalledWith('L1')
+      expect(m.getBoard).toHaveBeenCalledWith('Home')
+      expect(w.find('[data-testid="edit-form"]').exists()).toBe(false)
+    })
+
+    it('shows a fixed error when the delete fails', async () => {
+      m.deleteTask.mockRejectedValue(new Error('SECRET raw'))
+      vi.spyOn(window, 'confirm').mockReturnValue(true)
+      const w = await mountView()
+      await cardWith(w, 'Mapped one').trigger('click')
+      await w.get('[data-testid="edit-delete"]').trigger('click')
+      await flushPromises()
+      expect(w.get('[data-testid="board-footer"]').text()).toContain('That task could not be deleted.')
+      expect(w.text()).not.toContain('SECRET')
+    })
+
+    it('untracked cards stay read-only: click opens nothing', async () => {
+      const w = await mountView()
+      await cardWith(w, 'Untracked one').trigger('click')
+      expect(w.find('[data-testid="edit-form"]').exists()).toBe(false)
+    })
+  })
 })

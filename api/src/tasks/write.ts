@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { AccountRepo, StoredAccount } from "../db/accounts.js";
 import type { Db } from "../db/schema.js";
 import { InvalidGrantError, withGoogle, type GoogleClients } from "../google/client.js";
-import type { AccountResult } from "../calendars/api.js";
+import { ensureListId, type AccountResult } from "../calendars/api.js";
 import { COLUMN_IDS, createTaskMapRepo, type ColumnId } from "./taskMap.js";
 
 export type { AccountResult };
@@ -110,10 +110,9 @@ function logErr(deps: TaskWriteDeps, err: unknown): void {
   (deps.logError ?? ((n) => console.error(`task fan-out failure: ${n}`)))(name);
 }
 
-function requireListId(listIds: Record<string, string> | undefined, accountId: string, calendar: string): string {
-  const id = listIds?.[accountId];
-  if (!id) throw new SafeAccountError(`No list id recorded for calendar "${calendar}"`);
-  return id;
+/** The account's list for the calendar; a missing one is created on demand and recorded (repairable state). */
+function listIdFor(deps: TaskWriteDeps, uid: string, calendar: string, accountId: string, c: GoogleClients): Promise<string> {
+  return ensureListId(deps.db, uid, calendar, accountId, c);
 }
 
 export async function createTask(
@@ -131,7 +130,7 @@ export async function createTask(
 
   const accounts = await deps.repo.list(uid);
   const { results, values } = await fanOut(uid, accounts, deps, async (a, c) => {
-    const tasklist = requireListId(listIds, a.id, input.calendar);
+    const tasklist = await listIdFor(deps, uid, input.calendar, a.id, c);
     const res = await c.tasks.tasks.insert({
       tasklist,
       requestBody: { title, ...(input.due ? { due: input.due } : {}), status: toGoogleStatus(input.column) },
@@ -176,12 +175,11 @@ export async function updateTask(
   }
   if (Object.keys(body).length === 0) throw new TaskInputError("Nothing to update");
 
-  const listIds = listIdsFor(deps.db, uid, entry.calendar);
   const accounts = await deps.repo.list(uid);
   const { results } = await fanOut(uid, accounts, deps, async (a, c) => {
     const task = entry.googleIds[a.id];
     if (!task) throw new SafeAccountError(NOT_PRESENT);
-    const tasklist = requireListId(listIds, a.id, entry.calendar);
+    const tasklist = await listIdFor(deps, uid, entry.calendar, a.id, c);
     await c.tasks.tasks.patch({ tasklist, task, requestBody: body });
   });
 
@@ -205,10 +203,10 @@ export async function deleteTask(
   const accounts = await deps.repo.list(uid);
   const { results } = await fanOut(uid, accounts, deps, async (a, c) => {
     const task = entry.googleIds[a.id];
-    const tasklist = listIds?.[a.id];
-    if (!task && !tasklist) throw new SafeAccountError(NOT_PRESENT);
+    const recorded = listIds?.[a.id];
+    if (!task && !recorded) throw new SafeAccountError(NOT_PRESENT);
     if (!task) return; // never created in this account: nothing to delete
-    if (!tasklist) throw new SafeAccountError(`No list id recorded for calendar "${entry.calendar}"`);
+    const tasklist = recorded ?? (await listIdFor(deps, uid, entry.calendar, a.id, c));
     try {
       await c.tasks.tasks.delete({ tasklist, task });
     } catch (err) {

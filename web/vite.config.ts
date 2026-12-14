@@ -8,7 +8,7 @@ export default defineConfig({
     proxy: {
       // changeOrigin stays false so the Host header (and cookies) remain on :5173,
       // and the OAuth callback http://localhost:5173/api/oauth/callback reaches the API.
-      '/api': { target: 'http://localhost:3000', changeOrigin: false },
+      '/api': { target: 'http://127.0.0.1:3000', changeOrigin: false },
     },
   },
   test: {

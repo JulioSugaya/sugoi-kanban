@@ -17,6 +17,8 @@ let app: FastifyInstance;
 let insert: ReturnType<typeof vi.fn>;
 let patch: ReturnType<typeof vi.fn>;
 let del: ReturnType<typeof vi.fn>;
+let listInsert: ReturnType<typeof vi.fn>;
+let listFails = false;
 let makeClients: ReturnType<typeof vi.fn>;
 let behaviors: Record<string, Partial<Record<"insert" | "patch" | "delete", () => Promise<unknown>>>>;
 let user: string | undefined;
@@ -40,10 +42,19 @@ beforeEach(async () => {
   insert = vi.fn();
   patch = vi.fn();
   del = vi.fn();
+  listInsert = vi.fn();
+  listFails = false;
   makeClients = vi.fn((rt: string) => {
     const id = rt.replace("rt-", "");
     return {
       tasks: {
+        tasklists: {
+          insert: async (arg: unknown) => {
+            listInsert(id, arg);
+            if (listFails) throw new Error("list boom");
+            return { data: { id: "new-list-" + id } };
+          },
+        },
         tasks: {
           insert: async (arg: unknown) => {
             insert(id, arg);
@@ -149,12 +160,12 @@ describe("POST /api/tasks", () => {
     expect((await repo.list("u1"))[1].needsReconnect).toBe(false);
   });
 
-  it("reports a missing list id as that account's failure", async () => {
+  it("reports an account whose missing list cannot be created as that account's failure", async () => {
     db.prepare("UPDATE calendars SET list_ids_json = ? WHERE name = 'Home'").run(JSON.stringify({ a1: "L1" }));
+    listFails = true;
     const body = (await create({ calendar: "Home", title: "x", column: "todo" })).json();
     expect(body.results[0]).toEqual({ accountId: "a1", ok: true });
-    expect(body.results[1].ok).toBe(false);
-    expect(body.results[1].error).toMatch(/no list id/i);
+    expect(body.results[1]).toEqual({ accountId: "a2", ok: false, error: "Google request failed" });
     expect(insert).toHaveBeenCalledTimes(1);
   });
 
@@ -228,12 +239,12 @@ describe("PATCH /api/tasks/:localId", () => {
     expect(body.results[1].ok).toBe(false);
   });
 
-  it("reports a missing list id as that account's failure", async () => {
+  it("reports an account whose missing list cannot be created as that account's failure", async () => {
     seed();
     db.prepare("UPDATE calendars SET list_ids_json = ? WHERE name = 'Home'").run(JSON.stringify({ a1: "L1" }));
+    listFails = true;
     const body = (await send({ title: "x" })).json();
-    expect(body.results[1].ok).toBe(false);
-    expect(body.results[1].error).toMatch(/no list id/i);
+    expect(body.results[1]).toEqual({ accountId: "a2", ok: false, error: "Google request failed" });
   });
 });
 
@@ -394,5 +405,43 @@ describe("hardening", () => {
     seed();
     const res = await app.inject({ method: "PATCH", url: "/api/tasks/t1", payload: { due: 5 } });
     expect(res.statusCode).toBe(400);
+  });
+});
+
+describe("missing list id is repaired on demand (F1)", () => {
+  const dropA2 = () =>
+    db.prepare("UPDATE calendars SET list_ids_json = ? WHERE user_id = 'u1' AND name = 'Home'").run(JSON.stringify({ a1: "L1" }));
+  const recorded = () =>
+    JSON.parse((db.prepare("SELECT list_ids_json AS j FROM calendars WHERE user_id='u1' AND name='Home'").get() as { j: string }).j);
+
+  it("create: makes the list, records it, then writes the task", async () => {
+    dropA2();
+    const res = await create({ calendar: "Home", title: "x", column: "todo" });
+    expect(res.json().results).toEqual([
+      { accountId: "a1", ok: true },
+      { accountId: "a2", ok: true },
+    ]);
+    expect(listInsert).toHaveBeenCalledTimes(1);
+    expect(listInsert).toHaveBeenCalledWith("a2", { requestBody: { title: "Home" } });
+    expect(insert).toHaveBeenCalledWith("a2", expect.objectContaining({ tasklist: "new-list-a2" }));
+    expect(recorded()).toEqual({ a1: "L1", a2: "new-list-a2" });
+  });
+
+  it("update: makes the list, records it, then patches", async () => {
+    seed();
+    dropA2();
+    const res = await app.inject({ method: "PATCH", url: "/api/tasks/t1", payload: { title: "New" } });
+    expect(res.json().results.every((r: { ok: boolean }) => r.ok)).toBe(true);
+    expect(patch).toHaveBeenCalledWith("a2", expect.objectContaining({ tasklist: "new-list-a2", task: "g2" }));
+    expect(recorded().a2).toBe("new-list-a2");
+  });
+
+  it("delete: makes the list, records it, then deletes", async () => {
+    seed();
+    dropA2();
+    const res = await app.inject({ method: "DELETE", url: "/api/tasks/t1" });
+    expect(res.json().results.every((r: { ok: boolean }) => r.ok)).toBe(true);
+    expect(del).toHaveBeenCalledWith("a2", expect.objectContaining({ tasklist: "new-list-a2", task: "g2" }));
+    expect(recorded().a2).toBe("new-list-a2");
   });
 });

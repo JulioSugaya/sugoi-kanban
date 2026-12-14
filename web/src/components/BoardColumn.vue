@@ -7,6 +7,7 @@ const emit = defineEmits<{
   (e: 'drop-card', column: ColumnId): void
   (e: 'drag-start', card: BoardCard): void
   (e: 'drag-end'): void
+  (e: 'select', card: BoardCard): void
 }>()
 </script>
 
@@ -19,6 +20,7 @@ const emit = defineEmits<{
       :card="c"
       @drag-start="emit('drag-start', $event)"
       @drag-end="emit('drag-end')"
+      @select="emit('select', $event)"
     />
   </section>
 </template>

@@ -53,6 +53,8 @@ describe('CalendarView', () => {
   it('with no names shows the prompt, no grid, and a create form', async () => {
     const w = await mountView({ names: [] })
     expect(w.text()).toContain('Create a calendar first')
+    expect(w.get('[data-testid="empty-note"]').text()).toMatch(/form (on this screen|below)/i)
+    expect(w.find('input[data-testid="new-calendar"]').exists()).toBe(true)
     expect(w.find('[data-testid="month-grid"]').exists()).toBe(false)
     m.createCalendar.mockResolvedValue({ name: 'Home', results: [] })
     m.listCalendars.mockResolvedValue(['Home'])

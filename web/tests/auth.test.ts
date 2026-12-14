@@ -162,7 +162,7 @@ describe('vite config', () => {
   it('proxies /api to the local API without changing origin', () => {
     const src = readFileSync(resolve(__dirname, '../vite.config.ts'), 'utf8')
     expect(src).toMatch(/['"]\/api['"]/)
-    expect(src).toContain('http://localhost:3000')
+    expect(src).toContain('http://127.0.0.1:3000')
     expect(src).toMatch(/changeOrigin:\s*false/)
   })
 })
