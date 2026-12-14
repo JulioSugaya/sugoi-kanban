@@ -1,0 +1,175 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+
+vi.mock('../src/api', () => ({
+  listAccounts: vi.fn(),
+  removeAccount: vi.fn(),
+  setAccountColor: vi.fn(),
+  oauthStart: vi.fn(),
+  listCalendars: vi.fn(),
+  createCalendar: vi.fn(),
+  createTask: vi.fn(),
+  updateTask: vi.fn(),
+  deleteTask: vi.fn(),
+  getBoard: vi.fn(),
+  getMonth: vi.fn(),
+}))
+
+import * as api from '../src/api'
+import { useBoardStore } from '../src/stores/board'
+import { useAccountsStore } from '../src/stores/accounts'
+import { useCalendarStore } from '../src/stores/calendar'
+
+const m = vi.mocked(api)
+
+const card = (accountId: string, id: string, column: 'todo' | 'doing' | 'blocked' | 'done' = 'todo') => ({
+  id,
+  accountId,
+  title: `t-${id}`,
+  column,
+  color: '#fff',
+})
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  setActivePinia(createPinia())
+})
+
+describe('board store', () => {
+  it('load() replaces cards and keeps per-account failures in results', async () => {
+    const s = useBoardStore()
+    m.getBoard.mockResolvedValueOnce({ cards: [card('a', '1')], results: [{ accountId: 'a', ok: true }] })
+    await s.load('Home')
+    expect(s.calendar).toBe('Home')
+    expect(s.cards.map((c) => c.id)).toEqual(['1'])
+    m.getBoard.mockResolvedValueOnce({
+      cards: [card('b', '2')],
+      results: [{ accountId: 'a', ok: false, error: 'needs reconnect' }],
+    })
+    await s.load('Home')
+    expect(s.cards.map((c) => c.id)).toEqual(['2'])
+    expect(s.results).toEqual([{ accountId: 'a', ok: false, error: 'needs reconnect' }])
+  })
+
+  it('move() updates all copies immediately and rolls back when the API rejects', async () => {
+    const s = useBoardStore()
+    s.cards = [card('a', 'L1'), card('b', 'L1'), card('a', 'L2')]
+    let reject!: (e: Error) => void
+    m.updateTask.mockReturnValueOnce(new Promise((_, r) => (reject = r)))
+    const p = s.move('L1', 'doing')
+    expect(s.cards.map((c) => c.column)).toEqual(['doing', 'doing', 'todo'])
+    reject(new Error('boom'))
+    await expect(p).rejects.toThrow('boom')
+    expect(s.cards.map((c) => c.column)).toEqual(['todo', 'todo', 'todo'])
+    expect(m.updateTask).toHaveBeenCalledWith('L1', { column: 'doing' })
+  })
+
+  it('move() keeps the move and stores results on success', async () => {
+    const s = useBoardStore()
+    s.cards = [card('a', 'L1')]
+    m.updateTask.mockResolvedValueOnce({ results: [{ accountId: 'a', ok: true }] })
+    await s.move('L1', 'done')
+    expect(s.cards[0].column).toBe('done')
+    expect(s.results).toEqual([{ accountId: 'a', ok: true }])
+  })
+
+  it('move() rolls back when every account failed, and keeps the failures', async () => {
+    const s = useBoardStore()
+    s.cards = [card('a', 'L1')]
+    m.updateTask.mockResolvedValueOnce({ results: [{ accountId: 'a', ok: false, error: 'x' }] })
+    await s.move('L1', 'done')
+    expect(s.cards[0].column).toBe('todo')
+    expect(s.results[0].ok).toBe(false)
+  })
+
+  it('move() keeps the move on partial success and exposes the failure', async () => {
+    const s = useBoardStore()
+    s.cards = [card('a', 'L1'), card('b', 'L1')]
+    m.updateTask.mockResolvedValueOnce({
+      results: [
+        { accountId: 'a', ok: true },
+        { accountId: 'b', ok: false, error: 'x' },
+      ],
+    })
+    await s.move('L1', 'blocked')
+    expect(s.cards.map((c) => c.column)).toEqual(['blocked', 'blocked'])
+    expect(s.results.filter((r) => !r.ok)).toHaveLength(1)
+  })
+
+  it('create() posts to the current calendar, stores results and reloads the board', async () => {
+    const s = useBoardStore()
+    s.calendar = 'Home'
+    m.createTask.mockResolvedValueOnce({ localId: 'n1', results: [{ accountId: 'a', ok: true }] })
+    m.getBoard.mockResolvedValueOnce({ cards: [card('a', 'n1')], results: [{ accountId: 'a', ok: true }] })
+    await s.create({ title: 'x', column: 'todo' })
+    expect(m.createTask).toHaveBeenCalledWith({ calendar: 'Home', title: 'x', column: 'todo' })
+    expect(s.cards.map((c) => c.id)).toEqual(['n1'])
+  })
+})
+
+describe('accounts store', () => {
+  it('load/remove/setColor', async () => {
+    const s = useAccountsStore()
+    m.listAccounts.mockResolvedValue([{ id: 'a', email: 'a@x', color: '#111' }])
+    await s.load()
+    expect(s.accounts).toHaveLength(1)
+    m.setAccountColor.mockResolvedValueOnce(undefined)
+    await s.setColor('a', '#222')
+    expect(s.accounts[0].color).toBe('#222')
+    m.removeAccount.mockResolvedValueOnce(undefined)
+    await s.remove('a')
+    expect(s.accounts).toEqual([])
+  })
+
+  it('setColor() leaves the color alone when the API rejects', async () => {
+    const s = useAccountsStore()
+    s.accounts = [{ id: 'a', email: 'a@x', color: '#111' }]
+    m.setAccountColor.mockRejectedValueOnce(new Error('bad'))
+    await expect(s.setColor('a', '#222')).rejects.toThrow('bad')
+    expect(s.accounts[0].color).toBe('#111')
+  })
+})
+
+describe('calendar store', () => {
+  it('loadNames() fills names and picks a default selection', async () => {
+    const s = useCalendarStore()
+    m.listCalendars.mockResolvedValueOnce(['Home', 'Work'])
+    await s.loadNames()
+    expect(s.names).toEqual(['Home', 'Work'])
+    expect(s.selected).toBe('Home')
+  })
+
+  it('loadMonth() fills days and results for the selected calendar', async () => {
+    const s = useCalendarStore()
+    s.selected = 'Home'
+    m.getMonth.mockResolvedValueOnce({ days: { '2026-12-14': [card('a', '1')] }, results: [{ accountId: 'a', ok: true }] })
+    await s.loadMonth(2026, 12)
+    expect(m.getMonth).toHaveBeenCalledWith('Home', 2026, 12)
+    expect(Object.keys(s.days)).toEqual(['2026-12-14'])
+  })
+
+  it('create() does not add to names until the server confirms; it reloads names instead', async () => {
+    const s = useCalendarStore()
+    s.names = ['Home']
+    // server created on no account: results only, nothing saved
+    m.createCalendar.mockResolvedValueOnce({ name: 'Ghost', results: [{ accountId: 'a', ok: false, error: 'x' }] })
+    m.listCalendars.mockResolvedValueOnce(['Home'])
+    await s.create('Ghost')
+    expect(s.names).toEqual(['Home'])
+    expect(m.listCalendars).toHaveBeenCalledTimes(1)
+    expect(s.results).toEqual([{ accountId: 'a', ok: false, error: 'x' }])
+  })
+
+  it('create() does not add the name optimistically while the request is pending', async () => {
+    const s = useCalendarStore()
+    s.names = ['Home']
+    let resolve!: (v: { name: string; results: [] }) => void
+    m.createCalendar.mockReturnValueOnce(new Promise((r) => (resolve = r)))
+    m.listCalendars.mockResolvedValueOnce(['Home', 'New'])
+    const p = s.create('New')
+    expect(s.names).toEqual(['Home'])
+    resolve({ name: 'New', results: [] })
+    await p
+    expect(s.names).toEqual(['Home', 'New'])
+  })
+})
