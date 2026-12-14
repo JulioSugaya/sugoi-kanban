@@ -1,0 +1,156 @@
+import { describe, it, expect, beforeEach } from "vitest";
+import { randomBytes } from "node:crypto";
+import Fastify, { type FastifyInstance } from "fastify";
+import { openDatabase } from "../src/db/schema.js";
+import { createAccountRepo, type AccountRepo } from "../src/db/accounts.js";
+import {
+  buildAuthUrl,
+  handleCallback,
+  AlreadyLinkedError,
+  signState,
+  verifyState,
+  registerOauthRoutes,
+  type OauthDeps,
+} from "../src/oauth.js";
+
+const key = randomBytes(32).toString("base64");
+const SECRET = "state-secret";
+const oauthCfg = { clientId: "cid", redirectUri: "http://localhost:3000/api/oauth/callback" };
+
+describe("buildAuthUrl", () => {
+  it("requests offline access, consent, and exactly the tasks/openid/email scopes", () => {
+    const u = new URL(buildAuthUrl(oauthCfg, "st"));
+    expect(u.origin + u.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
+    expect(u.searchParams.get("access_type")).toBe("offline");
+    expect(u.searchParams.get("prompt")).toBe("consent");
+    expect(u.searchParams.get("scope")).toBe("https://www.googleapis.com/auth/tasks openid email");
+    expect(u.searchParams.get("state")).toBe("st");
+    expect(u.searchParams.get("client_id")).toBe("cid");
+    expect(u.searchParams.get("redirect_uri")).toBe(oauthCfg.redirectUri);
+    expect(u.searchParams.get("response_type")).toBe("code");
+    expect(u.toString()).not.toContain("calendar");
+  });
+});
+
+describe("state signing", () => {
+  it("round-trips and rejects tampering", () => {
+    const s = signState("u1", SECRET);
+    expect(s.startsWith("u1.")).toBe(true);
+    expect(verifyState(s, SECRET)).toBe("u1");
+    expect(verifyState(s, "other")).toBeUndefined();
+    expect(verifyState("u2." + s.split(".")[1], SECRET)).toBeUndefined();
+    expect(verifyState("garbage", SECRET)).toBeUndefined();
+    expect(verifyState("u1.", SECRET)).toBeUndefined();
+  });
+});
+
+describe("oauth flow", () => {
+  let repo: AccountRepo;
+  let deps: OauthDeps;
+  let emailForNext: string;
+  let refreshForNext: string | undefined;
+  beforeEach(() => {
+    const db = openDatabase(":memory:");
+    db.prepare("INSERT INTO users (id, username, password_hash) VALUES ('u1','u1','x'),('u2','u2','x')").run();
+    repo = createAccountRepo(db, key);
+    emailForNext = "a@example.com";
+    refreshForNext = "1//refresh";
+    deps = {
+      repo,
+      keyB64: key,
+      stateSecret: SECRET,
+      clientId: "cid",
+      redirectUri: oauthCfg.redirectUri,
+      getUserId: () => "u1",
+      exchangeCode: async () => ({ refreshToken: refreshForNext, idToken: "idtok" }),
+      emailFromIdToken: () => emailForNext,
+    };
+  });
+
+  it("handleCallback stores the account with a sealed token", async () => {
+    const r = await handleCallback({ code: "c" }, "u1", deps);
+    expect(r.email).toBe("a@example.com");
+    const [acc] = await repo.list("u1");
+    expect(acc.id).toBe(r.accountId);
+    expect(acc.refreshToken.ciphertext).not.toContain("1//refresh");
+    expect(await repo.getRefreshToken("u1", acc.id)).toBe("1//refresh");
+  });
+
+  it("second callback with the same email throws AlreadyLinkedError", async () => {
+    await handleCallback({ code: "c" }, "u1", deps);
+    await expect(handleCallback({ code: "c2" }, "u1", deps)).rejects.toBeInstanceOf(AlreadyLinkedError);
+    expect(await repo.list("u1")).toHaveLength(1);
+  });
+
+  it("matches duplicate emails case-insensitively", async () => {
+    await handleCallback({ code: "c" }, "u1", deps);
+    emailForNext = "A@Example.com";
+    await expect(handleCallback({ code: "c2" }, "u1", deps)).rejects.toBeInstanceOf(AlreadyLinkedError);
+  });
+
+  it("fails when Google returns no refresh token", async () => {
+    refreshForNext = undefined;
+    await expect(handleCallback({ code: "c" }, "u1", deps)).rejects.toThrow(/refresh token/i);
+    expect(await repo.list("u1")).toHaveLength(0);
+  });
+
+  describe("routes", () => {
+    let app: FastifyInstance;
+    beforeEach(async () => {
+      app = Fastify();
+      registerOauthRoutes(app, deps);
+      await app.ready();
+    });
+
+    it("start returns {url} with a verifiable state for the logged-in user", async () => {
+      const res = await app.inject({ method: "GET", url: "/api/oauth/start" });
+      expect(res.statusCode).toBe(200);
+      const u = new URL(res.json().url);
+      expect(verifyState(u.searchParams.get("state")!, SECRET)).toBe("u1");
+    });
+
+    it("start returns 401 when not logged in", async () => {
+      const a2 = Fastify();
+      registerOauthRoutes(a2, { ...deps, getUserId: () => undefined });
+      const res = await a2.inject({ method: "GET", url: "/api/oauth/start" });
+      expect(res.statusCode).toBe(401);
+    });
+
+    it("callback stores the account and redirects to /accounts", async () => {
+      const state = signState("u1", SECRET);
+      const res = await app.inject({ method: "GET", url: `/api/oauth/callback?code=abc&state=${encodeURIComponent(state)}` });
+      expect(res.statusCode).toBe(302);
+      expect(res.headers.location).toBe("/accounts");
+      expect(await repo.list("u1")).toHaveLength(1);
+    });
+
+    it("callback rejects a forged state with 400 and stores nothing", async () => {
+      const bad = "u1." + "0".repeat(64);
+      const res = await app.inject({ method: "GET", url: `/api/oauth/callback?code=abc&state=${bad}` });
+      expect(res.statusCode).toBe(400);
+      expect(await repo.list("u1")).toHaveLength(0);
+    });
+
+    it("callback rejects a valid state belonging to a different session user", async () => {
+      const state = signState("u2", SECRET);
+      const res = await app.inject({ method: "GET", url: `/api/oauth/callback?code=abc&state=${encodeURIComponent(state)}` });
+      expect(res.statusCode).toBe(403);
+      expect(await repo.list("u2")).toHaveLength(0);
+    });
+
+    it("callback returns 400 when code is missing or Google reports an error", async () => {
+      const state = encodeURIComponent(signState("u1", SECRET));
+      expect((await app.inject({ method: "GET", url: `/api/oauth/callback?state=${state}` })).statusCode).toBe(400);
+      expect((await app.inject({ method: "GET", url: `/api/oauth/callback?error=access_denied&state=${state}` })).statusCode).toBe(400);
+    });
+
+    it("callback returns 409 with a clear message for a duplicate email", async () => {
+      const state = encodeURIComponent(signState("u1", SECRET));
+      await app.inject({ method: "GET", url: `/api/oauth/callback?code=a&state=${state}` });
+      const res = await app.inject({ method: "GET", url: `/api/oauth/callback?code=b&state=${state}` });
+      expect(res.statusCode).toBe(409);
+      expect(res.json().error).toMatch(/already linked/i);
+      expect(await repo.list("u1")).toHaveLength(1);
+    });
+  });
+});
