@@ -5,6 +5,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory } from 'vue-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createAppRouter, safeNext } from '../src/router'
+import UnavailableView from '../src/views/UnavailableView.vue'
 import LoginView from '../src/views/LoginView.vue'
 
 function jsonResponse(status: number, body: unknown) {
@@ -49,6 +50,58 @@ describe('router guard', () => {
     expect(router.currentRoute.value.path).toBe('/calendar')
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(fetchMock.mock.calls[0][0]).toBe('/api/auth/me')
+  })
+})
+
+describe('router guard, API errors', () => {
+  it('routes a 500 from /me to /unavailable, not /login', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(500, { error: 'boom' }))
+    const { pinia, router } = setup()
+    mount({ template: '<div/>' }, { global: { plugins: [pinia, router] } })
+    await router.push('/board')
+    const r = router.currentRoute.value
+    expect(r.path).toBe('/unavailable')
+    expect(r.query).toEqual({ next: '/board' })
+  })
+
+  it('routes a network error to /unavailable', async () => {
+    fetchMock.mockRejectedValue(new TypeError('Failed to fetch'))
+    const { pinia, router } = setup()
+    mount({ template: '<div/>' }, { global: { plugins: [pinia, router] } })
+    await router.push('/board')
+    expect(router.currentRoute.value.path).toBe('/unavailable')
+  })
+
+  it('Retry after a successful check reaches the original target', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(500, {}))
+    const { pinia, router } = setup()
+    await router.push('/calendar')
+    expect(router.currentRoute.value.path).toBe('/unavailable')
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { username: 'sam' }))
+    const w = mount(UnavailableView, { global: { plugins: [pinia, router] } })
+    await w.find('button').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/calendar')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('Retry that fails again stays on /unavailable', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(503, {}))
+    const { pinia, router } = setup()
+    await router.push('/board')
+    const w = mount(UnavailableView, { global: { plugins: [pinia, router] } })
+    await w.find('button').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/unavailable')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('a 401 still redirects to /login', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(401, {}))
+    const { pinia, router } = setup()
+    mount({ template: '<div/>' }, { global: { plugins: [pinia, router] } })
+    await router.push('/board')
+    expect(router.currentRoute.value.path).toBe('/login')
   })
 })
 
@@ -97,7 +150,7 @@ describe('safeNext', () => {
     expect(safeNext('/calendar')).toBe('/calendar')
     expect(safeNext('/accounts?x=1')).toBe('/accounts?x=1')
   })
-  it.each(['//evil.com', 'https://evil.com', 'http://evil.com/board', '/\\evil.com', 'board', '', undefined, null, ['/board']])(
+  it.each(['//evil.com', '/login', '/login?next=/board', '/login/', '/unavailable', 'https://evil.com', 'http://evil.com/board', '/\\evil.com', 'board', '', undefined, null, ['/board']])(
     'rejects %j',
     (v) => {
       expect(safeNext(v as never)).toBe('/board')

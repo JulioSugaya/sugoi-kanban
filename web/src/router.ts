@@ -7,6 +7,7 @@ const DEFAULT_PATH = '/board'
 export function safeNext(next: unknown): string {
   if (typeof next !== 'string') return DEFAULT_PATH
   if (!next.startsWith('/') || next.startsWith('//') || next.startsWith('/\\')) return DEFAULT_PATH
+  if (/^\/(login|unavailable)(?:[/?#]|$)/.test(next)) return DEFAULT_PATH
   return next
 }
 
@@ -16,6 +17,7 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
     routes: [
       { path: '/', redirect: DEFAULT_PATH },
       { path: '/login', name: 'login', component: () => import('./views/LoginView.vue'), meta: { public: true } },
+      { path: '/unavailable', name: 'unavailable', component: () => import('./views/UnavailableView.vue'), meta: { public: true } },
       { path: '/board', name: 'board', component: () => import('./views/PlaceholderView.vue'), props: { title: 'Board' } },
       { path: '/calendar', name: 'calendar', component: () => import('./views/PlaceholderView.vue'), props: { title: 'Calendar' } },
       { path: '/accounts', name: 'accounts', component: () => import('./views/PlaceholderView.vue'), props: { title: 'Accounts' } },
@@ -25,7 +27,11 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
   router.beforeEach(async (to) => {
     if (to.meta.public) return true
     const auth = useAuthStore()
-    await auth.check()
+    try {
+      await auth.check()
+    } catch {
+      return { name: 'unavailable', query: { next: to.fullPath } }
+    }
     if (auth.username) return true
     return { name: 'login', query: { next: to.fullPath } }
   })
