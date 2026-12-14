@@ -144,4 +144,70 @@ describe('AccountsView', () => {
     expect(w.text()).toContain('Could not start the Google sign-in')
     expect(w.text()).not.toContain('internal stack')
   })
+
+  it('delete confirm names the account', async () => {
+    const w = await mountView()
+    const confirm = vi.fn(() => false)
+    vi.stubGlobal('confirm', confirm)
+    await w.findAll('[data-test="delete"]')[1].trigger('click')
+    expect(confirm).toHaveBeenCalledWith('Remove bob@x.com? Its tasks will stop appearing on the board.')
+  })
+
+  it('a second delete for the same account is ignored while one is in flight', async () => {
+    const w = await mountView()
+    let done!: () => void
+    m.removeAccount.mockReturnValue(new Promise<void>((r) => (done = r)))
+    vi.stubGlobal('confirm', vi.fn(() => true))
+    const btn = w.findAll('[data-test="delete"]')[0]
+    await btn.trigger('click')
+    await btn.trigger('click')
+    expect(m.removeAccount).toHaveBeenCalledTimes(1)
+    done()
+    await flushPromises()
+  })
+
+  it('a second color change for the same account is ignored while one is in flight', async () => {
+    const w = await mountView()
+    let done!: () => void
+    m.setAccountColor.mockReturnValue(new Promise<void>((r) => (done = r)))
+    const input = w.findAll('input[type="color"]')[0]
+    ;(input.element as HTMLInputElement).value = '#111111'
+    await input.trigger('change')
+    ;(input.element as HTMLInputElement).value = '#222222'
+    await input.trigger('change')
+    expect(m.setAccountColor).toHaveBeenCalledTimes(1)
+    done()
+    await flushPromises()
+  })
+
+  it('the page error clears after a successful action', async () => {
+    const w = await mountView()
+    m.oauthStart.mockRejectedValueOnce(new Error('x'))
+    await w.find('[data-test="add"]').trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain('Could not start the Google sign-in')
+    m.setAccountColor.mockResolvedValue(undefined)
+    const input = w.findAll('input[type="color"]')[0]
+    ;(input.element as HTMLInputElement).value = '#123456'
+    await input.trigger('change')
+    await flushPromises()
+    expect(w.text()).not.toContain('Could not start the Google sign-in')
+
+    m.oauthStart.mockRejectedValueOnce(new Error('x'))
+    await w.find('[data-test="add"]').trigger('click')
+    await flushPromises()
+    m.removeAccount.mockResolvedValue(undefined)
+    vi.stubGlobal('confirm', vi.fn(() => true))
+    await w.findAll('[data-test="delete"]')[0].trigger('click')
+    await flushPromises()
+    expect(w.text()).not.toContain('Could not start the Google sign-in')
+
+    m.oauthStart.mockRejectedValueOnce(new Error('x'))
+    await w.find('[data-test="add"]').trigger('click')
+    await flushPromises()
+    m.oauthStart.mockResolvedValue({ url: 'https://g/x' })
+    await w.find('[data-test="add"]').trigger('click')
+    await flushPromises()
+    expect(w.text()).not.toContain('Could not start the Google sign-in')
+  })
 })

@@ -15,6 +15,8 @@ const loadError = ref('')
 const pageError = ref('')
 const rowErrors = reactive<Record<string, string>>({})
 const busy = ref(false)
+/** Account ids with a delete or color change in flight; a second action for the same id is ignored. */
+const pending = reactive(new Set<string>())
 
 onMounted(async () => {
   try {
@@ -30,6 +32,7 @@ async function startOauth() {
   pageError.value = ''
   try {
     const { url } = await api.oauthStart()
+    pageError.value = ''
     redirect(url)
   } catch {
     pageError.value = 'Could not start the Google sign-in'
@@ -39,26 +42,40 @@ async function startOauth() {
 }
 
 async function changeColor(id: string, color: string, input: HTMLInputElement) {
+  if (pending.has(id)) {
+    input.value = store.accounts.find((a) => a.id === id)?.color ?? input.value
+    return
+  }
+  pending.add(id)
   rowErrors[id] = ''
   try {
     await store.setColor(id, color)
+    pageError.value = ''
   } catch {
     // The store keeps the old color on failure, so Vue will not re-render the swatch: reset it by hand.
     input.value = store.accounts.find((a) => a.id === id)?.color ?? input.value
     rowErrors[id] = 'Could not change the color'
+  } finally {
+    pending.delete(id)
   }
 }
 
 async function remove(id: string) {
-  if (!window.confirm('Delete this account? Its cards will disappear from the board and calendar.')) return
+  if (pending.has(id)) return
+  const email = store.accounts.find((a) => a.id === id)?.email ?? 'this account'
+  if (!window.confirm(`Remove ${email}? Its tasks will stop appearing on the board.`)) return
+  pending.add(id)
   rowErrors[id] = ''
   try {
     await store.remove(id)
   } catch {
     rowErrors[id] = 'Could not delete the account'
     return
+  } finally {
+    pending.delete(id)
   }
   delete rowErrors[id]
+  pageError.value = ''
   // Cards of the removed account must go away; a failed reload must not look like a failed delete.
   try {
     if (board.calendar) await board.load(board.calendar)
