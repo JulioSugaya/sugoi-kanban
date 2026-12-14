@@ -1,4 +1,15 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
+
+const getToken = vi.fn();
+vi.mock("googleapis", () => ({
+  google: {
+    auth: {
+      OAuth2: class {
+        getToken = getToken;
+      },
+    },
+  },
+}));
 import { randomBytes } from "node:crypto";
 import Fastify, { type FastifyInstance } from "fastify";
 import { openDatabase } from "../src/db/schema.js";
@@ -10,6 +21,9 @@ import {
   signState,
   verifyState,
   registerOauthRoutes,
+  decodeIdTokenEmail,
+  createGoogleExchange,
+  STATE_MAX_AGE_MS,
   type OauthDeps,
 } from "../src/oauth.js";
 
@@ -35,12 +49,34 @@ describe("buildAuthUrl", () => {
 describe("state signing", () => {
   it("round-trips and rejects tampering", () => {
     const s = signState("u1", SECRET);
-    expect(s.startsWith("u1.")).toBe(true);
+    const parts = s.split(".");
+    expect(parts).toHaveLength(3);
+    expect(parts[0]).toBe("u1");
     expect(verifyState(s, SECRET)).toBe("u1");
     expect(verifyState(s, "other")).toBeUndefined();
-    expect(verifyState("u2." + s.split(".")[1], SECRET)).toBeUndefined();
+    expect(verifyState(`u2.${parts[1]}.${parts[2]}`, SECRET)).toBeUndefined();
     expect(verifyState("garbage", SECRET)).toBeUndefined();
     expect(verifyState("u1.", SECRET)).toBeUndefined();
+    expect(verifyState("u1.123.", SECRET)).toBeUndefined();
+  });
+
+  it("accepts a user id containing dots", () => {
+    expect(verifyState(signState("a.b.c", SECRET), SECRET)).toBe("a.b.c");
+  });
+
+  it("rejects an expired state and accepts one just inside the window", () => {
+    const t0 = 1_000_000_000_000;
+    const s = signState("u1", SECRET, t0);
+    expect(verifyState(s, SECRET, t0 + STATE_MAX_AGE_MS)).toBe("u1");
+    expect(verifyState(s, SECRET, t0 + STATE_MAX_AGE_MS + 1)).toBeUndefined();
+  });
+
+  it("rejects a state whose timestamp was tampered with", () => {
+    const t0 = 1_000_000_000_000;
+    const [u, , h] = signState("u1", SECRET, t0).split(".");
+    // Attacker refreshes an old state by bumping the timestamp without the secret.
+    expect(verifyState(`${u}.${t0 + 5 * 60_000}.${h}`, SECRET, t0 + 20 * 60_000)).toBeUndefined();
+    expect(verifyState(`${u}.abc.${h}`, SECRET)).toBeUndefined();
   });
 });
 
@@ -125,7 +161,7 @@ describe("oauth flow", () => {
     });
 
     it("callback rejects a forged state with 400 and stores nothing", async () => {
-      const bad = "u1." + "0".repeat(64);
+      const bad = `u1.${Date.now()}.` + "0".repeat(64);
       const res = await app.inject({ method: "GET", url: `/api/oauth/callback?code=abc&state=${bad}` });
       expect(res.statusCode).toBe(400);
       expect(await repo.list("u1")).toHaveLength(0);
@@ -144,6 +180,30 @@ describe("oauth flow", () => {
       expect((await app.inject({ method: "GET", url: `/api/oauth/callback?error=access_denied&state=${state}` })).statusCode).toBe(400);
     });
 
+    it("callback rejects an expired state with 400", async () => {
+      const old = signState("u1", SECRET, Date.now() - STATE_MAX_AGE_MS - 1000);
+      const res = await app.inject({ method: "GET", url: `/api/oauth/callback?code=abc&state=${encodeURIComponent(old)}` });
+      expect(res.statusCode).toBe(400);
+      expect(await repo.list("u1")).toHaveLength(0);
+    });
+
+    it("callback does not echo unexpected error text or secrets to the client", async () => {
+      const leaky = "boom client_secret=SUPERSECRET code=abc";
+      const a2 = Fastify({ logger: false });
+      registerOauthRoutes(a2, {
+        ...deps,
+        exchangeCode: async () => {
+          throw Object.assign(new Error(leaky), { config: { client_secret: "SUPERSECRET" } });
+        },
+      });
+      const state = encodeURIComponent(signState("u1", SECRET));
+      const res = await a2.inject({ method: "GET", url: `/api/oauth/callback?code=abc&state=${state}` });
+      expect(res.statusCode).toBe(500);
+      expect(res.body).not.toContain("boom");
+      expect(res.body).not.toContain("SUPERSECRET");
+      expect(res.json().error).toBe("OAuth callback failed");
+    });
+
     it("callback returns 409 with a clear message for a duplicate email", async () => {
       const state = encodeURIComponent(signState("u1", SECRET));
       await app.inject({ method: "GET", url: `/api/oauth/callback?code=a&state=${state}` });
@@ -152,5 +212,28 @@ describe("oauth flow", () => {
       expect(res.json().error).toMatch(/already linked/i);
       expect(await repo.list("u1")).toHaveLength(1);
     });
+  });
+});
+
+describe("decodeIdTokenEmail", () => {
+  const tok = (claims: object) =>
+    `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.sig`;
+  it("returns the email claim", () => {
+    expect(decodeIdTokenEmail(tok({ email: "x@example.com", sub: "1" }))).toBe("x@example.com");
+  });
+  it("throws on malformed tokens or a missing email", () => {
+    expect(() => decodeIdTokenEmail("nodots")).toThrow(/malformed/i);
+    expect(() => decodeIdTokenEmail(tok({ sub: "1" }))).toThrow(/no email/i);
+  });
+});
+
+describe("createGoogleExchange", () => {
+  it("maps Google's token response without network access", async () => {
+    getToken.mockResolvedValueOnce({ tokens: { refresh_token: "r", id_token: "i" } });
+    const ex = createGoogleExchange({ clientId: "c", clientSecret: "s", redirectUri: "http://x" });
+    expect(await ex("code1")).toEqual({ refreshToken: "r", idToken: "i" });
+    expect(getToken).toHaveBeenCalledWith("code1");
+    getToken.mockResolvedValueOnce({ tokens: { id_token: "i" } });
+    expect(await ex("code2")).toEqual({ refreshToken: undefined, idToken: "i" });
   });
 });

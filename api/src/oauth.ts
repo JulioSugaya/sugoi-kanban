@@ -49,24 +49,43 @@ export function buildAuthUrl(oauth: { clientId: string; redirectUri: string }, s
   return u.toString();
 }
 
-function mac(userId: string, secret: string): string {
-  return createHmac("sha256", secret).update(userId).digest("hex");
+/** States older than this are rejected (replay protection). */
+export const STATE_MAX_AGE_MS = 10 * 60 * 1000;
+
+function mac(payload: string, secret: string): string {
+  return createHmac("sha256", secret).update(payload).digest("hex");
 }
 
-/** state = `<userId>.<hex hmac-sha256(userId)>` */
-export function signState(userId: string, secret: string): string {
-  return `${userId}.${mac(userId, secret)}`;
+/** state = `<userId>.<issuedAtMs>.<hex hmac-sha256("<userId>.<issuedAtMs>")>` */
+export function signState(userId: string, secret: string, now: number = Date.now()): string {
+  const payload = `${userId}.${now}`;
+  return `${payload}.${mac(payload, secret)}`;
 }
 
-/** Returns the userId if the state's HMAC is valid, otherwise undefined. */
-export function verifyState(state: string, secret: string): string | undefined {
+/** Returns the userId if the HMAC is valid and the state is at most STATE_MAX_AGE_MS old, otherwise undefined. */
+export function verifyState(state: string, secret: string, now: number = Date.now()): string | undefined {
   const i = state.lastIndexOf(".");
   if (i <= 0) return undefined;
-  const userId = state.slice(0, i);
+  const payload = state.slice(0, i);
+  const j = payload.lastIndexOf(".");
+  if (j <= 0) return undefined;
+  const userId = payload.slice(0, j);
+  const tsText = payload.slice(j + 1);
+  if (!/^\d+$/.test(tsText)) return undefined;
   const given = Buffer.from(state.slice(i + 1), "utf8");
-  const expected = Buffer.from(mac(userId, secret), "utf8");
+  const expected = Buffer.from(mac(payload, secret), "utf8");
   if (given.length !== expected.length || !timingSafeEqual(given, expected)) return undefined;
+  const age = now - Number(tsText);
+  if (age > STATE_MAX_AGE_MS || age < -STATE_MAX_AGE_MS) return undefined;
   return userId;
+}
+
+/** An error whose message is safe to show to the client. */
+export class OauthUserError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "OauthUserError";
+  }
 }
 
 export async function handleCallback(
@@ -75,9 +94,9 @@ export async function handleCallback(
   deps: OauthDeps,
 ): Promise<{ accountId: string; email: string }> {
   const tokens = await deps.exchangeCode(params.code);
-  if (!tokens.idToken) throw new Error("Google did not return an id_token");
+  if (!tokens.idToken) throw new OauthUserError("Google did not return an id_token");
   if (!tokens.refreshToken) {
-    throw new Error("Google did not return a refresh token; remove the app's access in your Google account and try again");
+    throw new OauthUserError("Google did not return a refresh token; remove the app's access in your Google account and try again");
   }
   const email = deps.emailFromIdToken(tokens.idToken).trim().toLowerCase();
   if (!email) throw new Error("id_token has no email");
@@ -106,7 +125,14 @@ export function createGoogleExchange(cfg: {
   };
 }
 
-/** Decodes the email claim of an id_token received directly from Google's token endpoint over TLS. */
+/**
+ * Decodes the email claim of an id_token WITHOUT validating it: the signature, `iss`, `aud`, `exp`
+ * and `email_verified` are not checked. This is acceptable only because the token is received
+ * directly from Google's token endpoint over TLS in exchange for our own authorization code, in which
+ * case the TLS server validation may stand in for checking the signature (OpenID Connect Core 1.0,
+ * section 3.1.3.7, item 6). Never use this on an id_token that arrived from the browser or any
+ * other untrusted channel.
+ */
 export function decodeIdTokenEmail(idToken: string): string {
   const payload = idToken.split(".")[1];
   if (!payload) throw new Error("Malformed id_token");
@@ -134,8 +160,10 @@ export function registerOauthRoutes(app: FastifyInstance, deps: OauthDeps): void
       await handleCallback({ code: q.code }, stateUid, deps);
     } catch (err) {
       if (err instanceof AlreadyLinkedError) return reply.code(409).send({ error: err.message });
-      req.log.error(err);
-      return reply.code(400).send({ error: err instanceof Error ? err.message : "OAuth callback failed" });
+      if (err instanceof OauthUserError) return reply.code(400).send({ error: err.message });
+      // Log only the message: the error object can carry request config, the code or client_secret.
+      req.log.error(`OAuth callback failed: ${err instanceof Error ? err.message : "unknown error"}`);
+      return reply.code(500).send({ error: "OAuth callback failed" });
     }
     return reply.redirect("/accounts");
   });
