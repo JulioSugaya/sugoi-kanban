@@ -18,6 +18,8 @@ export interface AccountRepo {
   remove(uid: string, accountId: string): Promise<void>;
   setColor(uid: string, accountId: string, color: string): Promise<void>;
   markNeedsReconnect(uid: string, accountId: string): Promise<void>;
+  /** Replaces the stored token and clears needs_reconnect in one statement. */
+  replaceToken(uid: string, accountId: string, token: Sealed): Promise<void>;
   findByEmail(uid: string, email: string): Promise<StoredAccount | undefined>;
   getRefreshToken(uid: string, accountId: string): Promise<string>;
 }
@@ -77,6 +79,15 @@ export function createAccountRepo(db: Db, keyB64: string): AccountRepo {
     },
     async markNeedsReconnect(uid, accountId) {
       db.prepare("UPDATE accounts SET needs_reconnect = 1 WHERE user_id = ? AND id = ?").run(uid, accountId);
+    },
+    async replaceToken(uid, accountId, token) {
+      open(token, keyB64);
+      const r = db
+        .prepare(
+          "UPDATE accounts SET refresh_token_ct = ?, refresh_token_iv = ?, refresh_token_tag = ?, needs_reconnect = 0 WHERE user_id = ? AND id = ?",
+        )
+        .run(token.ciphertext, token.iv, token.tag, uid, accountId);
+      if (r.changes === 0) throw new Error(`Account not found: ${accountId}`);
     },
     async findByEmail(uid, email) {
       const r = db.prepare(`${sel} WHERE user_id = ? AND email = ?`).get(uid, email) as Row | undefined;

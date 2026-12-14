@@ -100,7 +100,13 @@ export async function handleCallback(
   }
   const email = deps.emailFromIdToken(tokens.idToken).trim().toLowerCase();
   if (!email) throw new Error("id_token has no email");
-  if (await deps.repo.findByEmail(uid, email)) throw new AlreadyLinkedError(email);
+  const existing = await deps.repo.findByEmail(uid, email);
+  if (existing) {
+    // Reconnect: only an account flagged needs_reconnect may have its token replaced.
+    if (!existing.needsReconnect) throw new AlreadyLinkedError(email);
+    await deps.repo.replaceToken(uid, existing.id, seal(tokens.refreshToken, deps.keyB64));
+    return { accountId: existing.id, email };
+  }
   const accountId = (deps.newId ?? randomUUID)();
   await deps.repo.add(uid, {
     id: accountId,

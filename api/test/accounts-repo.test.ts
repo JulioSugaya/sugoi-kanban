@@ -93,3 +93,16 @@ describe("account repo", () => {
     await expect(repo.getRefreshToken("u1", "nope")).rejects.toThrow();
   });
 });
+
+describe("replaceToken", () => {
+  it("swaps the sealed token and clears needs_reconnect, rejecting unknown accounts", async () => {
+    const db = openDatabase(":memory:");
+    db.prepare("INSERT INTO users (id, username, password_hash) VALUES ('u1','u1','x')").run();
+    const repo = createAccountRepo(db, key);
+    await repo.add("u1", account({ needsReconnect: true }));
+    await repo.replaceToken("u1", "a1", seal("new-token", key));
+    expect(await repo.getRefreshToken("u1", "a1")).toBe("new-token");
+    expect((await repo.list("u1"))[0].needsReconnect).toBe(false);
+    await expect(repo.replaceToken("u1", "nope", seal("x", key))).rejects.toThrow(/not found/i);
+  });
+});

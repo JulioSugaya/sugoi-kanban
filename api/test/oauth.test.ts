@@ -118,6 +118,61 @@ describe("oauth flow", () => {
     expect(await repo.list("u1")).toHaveLength(1);
   });
 
+  describe("reconnect of a flagged account", () => {
+    it("replaces the token, clears the flag and returns the existing id", async () => {
+      refreshForNext = "1//old";
+      const first = await handleCallback({ code: "c" }, "u1", deps);
+      await repo.markNeedsReconnect("u1", first.accountId);
+      refreshForNext = "1//new";
+      const again = await handleCallback({ code: "c2" }, "u1", deps);
+      expect(again).toEqual({ accountId: first.accountId, email: "a@example.com" });
+      const list = await repo.list("u1");
+      expect(list).toHaveLength(1);
+      expect(list[0].needsReconnect).toBe(false);
+    });
+
+    it("the stored token decrypts to the new value and the old one is gone", async () => {
+      refreshForNext = "1//old";
+      const first = await handleCallback({ code: "c" }, "u1", deps);
+      await repo.markNeedsReconnect("u1", first.accountId);
+      refreshForNext = "1//new";
+      await handleCallback({ code: "c2" }, "u1", deps);
+      expect(await repo.getRefreshToken("u1", first.accountId)).toBe("1//new");
+      const raw = JSON.stringify((await repo.list("u1"))[0].refreshToken);
+      expect(raw).not.toContain("1//old");
+    });
+
+    it("an unflagged duplicate still throws AlreadyLinkedError and keeps the old token", async () => {
+      refreshForNext = "1//old";
+      const first = await handleCallback({ code: "c" }, "u1", deps);
+      refreshForNext = "1//new";
+      await expect(handleCallback({ code: "c2" }, "u1", deps)).rejects.toBeInstanceOf(AlreadyLinkedError);
+      expect(await repo.getRefreshToken("u1", first.accountId)).toBe("1//old");
+    });
+
+    it("stays flagged with the old token if the exchange fails", async () => {
+      refreshForNext = "1//old";
+      const first = await handleCallback({ code: "c" }, "u1", deps);
+      await repo.markNeedsReconnect("u1", first.accountId);
+      const failing = { ...deps, exchangeCode: async () => { throw new Error("exchange down"); } };
+      await expect(handleCallback({ code: "c2" }, "u1", failing)).rejects.toThrow("exchange down");
+      const [acc] = await repo.list("u1");
+      expect(acc.needsReconnect).toBe(true);
+      expect(await repo.getRefreshToken("u1", first.accountId)).toBe("1//old");
+    });
+
+    it("route: reconnect callback redirects 302 and clears the flag", async () => {
+      const app = Fastify();
+      registerOauthRoutes(app, deps);
+      const first = await handleCallback({ code: "c" }, "u1", deps);
+      await repo.markNeedsReconnect("u1", first.accountId);
+      const state = encodeURIComponent(signState("u1", SECRET));
+      const res = await app.inject({ method: "GET", url: `/api/oauth/callback?code=x&state=${state}` });
+      expect(res.statusCode).toBe(302);
+      expect((await repo.list("u1"))[0].needsReconnect).toBe(false);
+    });
+  });
+
   it("matches duplicate emails case-insensitively", async () => {
     await handleCallback({ code: "c" }, "u1", deps);
     emailForNext = "A@Example.com";
