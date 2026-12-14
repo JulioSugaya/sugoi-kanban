@@ -1,0 +1,63 @@
+import type { Db } from "../db/schema.js";
+
+// Mirrors ColumnId in shared/types.ts (api/tsconfig rootDir is src/, so shared/ is not imported here).
+export type ColumnId = "todo" | "doing" | "blocked" | "done";
+export const COLUMN_IDS: readonly ColumnId[] = ["todo", "doing", "blocked", "done"];
+
+export interface TaskMapEntry {
+  localId: string;
+  calendar: string;
+  column: ColumnId;
+  /** accountId -> Google task id */
+  googleIds: Record<string, string>;
+}
+
+export interface TaskMapRepo {
+  get(uid: string, localId: string): TaskMapEntry | undefined;
+  put(uid: string, entry: TaskMapEntry): void;
+  setColumn(uid: string, localId: string, column: ColumnId): void;
+  setGoogleIds(uid: string, localId: string, googleIds: Record<string, string>): void;
+  remove(uid: string, localId: string): void;
+}
+
+interface Row {
+  local_id: string;
+  calendar: string;
+  column: string;
+  google_ids_json: string;
+}
+
+export function createTaskMapRepo(db: Db): TaskMapRepo {
+  return {
+    get(uid, localId) {
+      const r = db
+        .prepare('SELECT local_id, calendar, "column", google_ids_json FROM task_map WHERE user_id = ? AND local_id = ?')
+        .get(uid, localId) as Row | undefined;
+      if (!r) return undefined;
+      return {
+        localId: r.local_id,
+        calendar: r.calendar,
+        column: r.column as ColumnId,
+        googleIds: JSON.parse(r.google_ids_json) as Record<string, string>,
+      };
+    },
+    put(uid, e) {
+      db.prepare(
+        'INSERT OR REPLACE INTO task_map (user_id, local_id, calendar, "column", google_ids_json) VALUES (?, ?, ?, ?, ?)',
+      ).run(uid, e.localId, e.calendar, e.column, JSON.stringify(e.googleIds));
+    },
+    setColumn(uid, localId, column) {
+      db.prepare('UPDATE task_map SET "column" = ? WHERE user_id = ? AND local_id = ?').run(column, uid, localId);
+    },
+    setGoogleIds(uid, localId, googleIds) {
+      db.prepare("UPDATE task_map SET google_ids_json = ? WHERE user_id = ? AND local_id = ?").run(
+        JSON.stringify(googleIds),
+        uid,
+        localId,
+      );
+    },
+    remove(uid, localId) {
+      db.prepare("DELETE FROM task_map WHERE user_id = ? AND local_id = ?").run(uid, localId);
+    },
+  };
+}
