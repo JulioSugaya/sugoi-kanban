@@ -335,25 +335,52 @@ describe("hardening", () => {
 
   it("delete re-reads the task map in a transaction instead of overwriting concurrent changes", async () => {
     seed();
-    behaviors.a2 = {
+    behaviors.a1 = {
       delete: async () => {
-        // concurrent change while the fan-out is in flight: an account a3 gets an id
-        map().setGoogleIds("u1", "t1", { a1: "g1", a2: "g2", a3: "g3" });
+        // concurrent change while the fan-out is in flight: a2's Google id is replaced
+        map().setGoogleIds("u1", "t1", { a1: "g1", a2: "g2-new" });
         return { data: {} };
       },
     };
+    behaviors.a2 = { delete: async () => Promise.reject(new Error("boom")) };
     await app.inject({ method: "DELETE", url: "/api/tasks/t1" });
-    expect(map().get("u1", "t1")?.googleIds).toEqual({ a3: "g3" });
+    expect(map().get("u1", "t1")?.googleIds).toEqual({ a2: "g2-new" });
   });
 
-  it("mutate rolls back when the callback throws", () => {
+  it("mutate rolls back a write made before the callback throws", () => {
     seed();
     expect(() =>
-      map().mutate("u1", "t1", () => {
+      map().mutate("u1", "t1", (e) => {
+        map().setColumn("u1", "t1", "done");
+        map().setGoogleIds("u1", "t1", { a1: "changed" });
+        expect(map().get("u1", "t1")?.column).toBe("done"); // the write really happened
+        void e;
         throw new Error("x");
       }),
-    ).toThrow();
-    expect(map().get("u1", "t1")?.googleIds).toEqual({ a1: "g1", a2: "g2" });
+    ).toThrow("x");
+    const after = map().get("u1", "t1");
+    expect(after?.column).toBe("todo");
+    expect(after?.googleIds).toEqual({ a1: "g1", a2: "g2" });
+  });
+
+  it("delete: id of a disconnected account is dropped and the row is removed", async () => {
+    map().put("u1", { localId: "t1", calendar: "Home", column: "todo", googleIds: { a1: "g1", a2: "g2", gone: "g9" } });
+    const body = (await app.inject({ method: "DELETE", url: "/api/tasks/t1" })).json();
+    expect(body.results.map((r: { ok: boolean }) => r.ok)).toEqual([true, true]);
+    expect(map().get("u1", "t1")).toBeUndefined();
+  });
+
+  it("delete: a failing account's id is kept while a disconnected account's id is dropped", async () => {
+    map().put("u1", { localId: "t1", calendar: "Home", column: "todo", googleIds: { a1: "g1", a2: "g2", gone: "g9" } });
+    behaviors.a2 = { delete: async () => Promise.reject(new Error("boom")) };
+    await app.inject({ method: "DELETE", url: "/api/tasks/t1" });
+    expect(map().get("u1", "t1")?.googleIds).toEqual({ a2: "g2" });
+  });
+
+  it("delete: an empty id map deletes the row", async () => {
+    map().put("u1", { localId: "t1", calendar: "Home", column: "todo", googleIds: {} });
+    await app.inject({ method: "DELETE", url: "/api/tasks/t1" });
+    expect(map().get("u1", "t1")).toBeUndefined();
   });
 
   it("PATCH due:null clears the due date", async () => {

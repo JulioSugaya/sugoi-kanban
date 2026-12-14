@@ -216,11 +216,12 @@ export async function deleteTask(
     }
   });
 
-  // Re-read inside a transaction and drop the ids of accounts that are now gone; failed accounts keep theirs.
-  const okIds = new Set(results.filter((r) => r.ok).map((r) => r.accountId));
+  // Re-read inside a transaction. Keep ids only for accounts whose delete failed in a retryable way; ids of
+  // accounts that succeeded, were not present, or are no longer connected (not in results) are dropped.
+  const retry = new Set(results.filter((r) => !r.ok && r.error !== NOT_PRESENT).map((r) => r.accountId));
   map.mutate(uid, localId, (cur) => {
     const remaining: Record<string, string> = {};
-    for (const [acct, gid] of Object.entries(cur.googleIds)) if (!okIds.has(acct)) remaining[acct] = gid;
+    for (const [acct, gid] of Object.entries(cur.googleIds)) if (retry.has(acct)) remaining[acct] = gid;
     return Object.keys(remaining).length === 0 ? null : { ...cur, googleIds: remaining };
   });
   return { results };
