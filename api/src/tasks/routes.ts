@@ -13,7 +13,22 @@ function sendError(err: unknown, reply: FastifyReply) {
   throw err;
 }
 
-export function registerTaskWriteRoutes(app: FastifyInstance, deps: TaskRoutesDeps): void {
+export function registerTaskWriteRoutes(root: FastifyInstance, deps: TaskRoutesDeps): void {
+  // Encapsulated so the sanitizing error handler only covers these routes.
+  void root.register(async (app) => {
+    app.setErrorHandler((err, _req, reply) => {
+      const status = (err as { statusCode?: number }).statusCode;
+      if (typeof status === "number" && status >= 400 && status < 500) {
+        return reply.code(status).send({ error: "Bad request" });
+      }
+      (deps.logError ?? ((n) => console.error(`task route failure: ${n}`)))(err instanceof Error ? err.name : "unknown");
+      return reply.code(500).send({ error: "Internal error" });
+    });
+    registerRoutes(app, deps);
+  });
+}
+
+function registerRoutes(app: FastifyInstance, deps: TaskRoutesDeps): void {
   app.post("/api/tasks", async (req, reply) => {
     const uid = deps.getUserId(req);
     if (!uid) return reply.code(401).send({ error: "Not logged in" });
@@ -33,7 +48,7 @@ export function registerTaskWriteRoutes(app: FastifyInstance, deps: TaskRoutesDe
     const uid = deps.getUserId(req);
     if (!uid) return reply.code(401).send({ error: "Not logged in" });
     const { localId } = req.params as { localId: string };
-    const b = (req.body ?? {}) as { title?: string; due?: string; column?: ColumnId };
+    const b = (req.body ?? {}) as { title?: string; due?: string | null; column?: ColumnId };
     try {
       return await updateTask(uid, localId, { title: b.title, due: b.due, column: b.column }, deps);
     } catch (err) {

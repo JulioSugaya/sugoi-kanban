@@ -18,6 +18,8 @@ export interface TaskMapRepo {
   setColumn(uid: string, localId: string, column: ColumnId): void;
   setGoogleIds(uid: string, localId: string, googleIds: Record<string, string>): void;
   remove(uid: string, localId: string): void;
+  /** Atomic read-modify-write: fn gets the current entry and returns the new one, or null to delete it. */
+  mutate(uid: string, localId: string, fn: (e: TaskMapEntry) => TaskMapEntry | null): void;
 }
 
 interface Row {
@@ -28,7 +30,7 @@ interface Row {
 }
 
 export function createTaskMapRepo(db: Db): TaskMapRepo {
-  return {
+  const self: TaskMapRepo = {
     get(uid, localId) {
       const r = db
         .prepare('SELECT local_id, calendar, "column", google_ids_json FROM task_map WHERE user_id = ? AND local_id = ?')
@@ -59,5 +61,15 @@ export function createTaskMapRepo(db: Db): TaskMapRepo {
     remove(uid, localId) {
       db.prepare("DELETE FROM task_map WHERE user_id = ? AND local_id = ?").run(uid, localId);
     },
+    mutate(uid, localId, fn) {
+      db.transaction(() => {
+        const cur = self.get(uid, localId);
+        if (!cur) return;
+        const next = fn(cur);
+        if (next === null) self.remove(uid, localId);
+        else self.put(uid, next);
+      })();
+    },
   };
+  return self;
 }

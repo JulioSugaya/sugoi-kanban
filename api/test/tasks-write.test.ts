@@ -20,6 +20,7 @@ let del: ReturnType<typeof vi.fn>;
 let makeClients: ReturnType<typeof vi.fn>;
 let behaviors: Record<string, Partial<Record<"insert" | "patch" | "delete", () => Promise<unknown>>>>;
 let user: string | undefined;
+let logged: string[];
 
 async function addAcct(uid: string, id: string, email: string) {
   await repo.add(uid, { id, email, color: "#4f46e5", refreshToken: seal("rt-" + id, key), needsReconnect: false });
@@ -61,12 +62,14 @@ beforeEach(async () => {
     };
   });
   user = "u1";
+  logged = [];
   app = Fastify();
   registerTaskWriteRoutes(app, {
     repo,
     db,
     makeClients: makeClients as unknown as (rt: string) => GoogleClients,
     getUserId: () => user,
+    logError: (n) => logged.push(n),
   });
 });
 
@@ -137,10 +140,12 @@ describe("POST /api/tasks", () => {
     expect(map().get("u1", body.localId)?.googleIds).toEqual({ a2: "g-a2" });
   });
 
-  it("reports other failures with only the message", async () => {
-    behaviors.a2 = { insert: async () => Promise.reject(new Error("quota exceeded")) };
-    const body = (await create({ calendar: "Home", title: "x", column: "todo" })).json();
-    expect(body.results[1]).toEqual({ accountId: "a2", ok: false, error: "quota exceeded" });
+  it("reports other failures generically, never the raw message", async () => {
+    behaviors.a2 = { insert: async () => Promise.reject(new Error("quota exceeded for Secret Title ya29.TOKEN-abc")) };
+    const res = await create({ calendar: "Home", title: "Secret Title", column: "todo" });
+    expect(res.json().results[1]).toEqual({ accountId: "a2", ok: false, error: "Google request failed" });
+    expect(res.body).not.toMatch(/Secret Title|ya29|TOKEN/);
+    expect(logged).toEqual(["Error"]);
     expect((await repo.list("u1"))[1].needsReconnect).toBe(false);
   });
 
@@ -263,5 +268,104 @@ describe("DELETE /api/tasks/:localId", () => {
       { accountId: "a2", ok: true },
     ]);
     expect(map().get("u1", "t1")?.googleIds).toEqual({ a1: "g1" });
+  });
+});
+
+describe("hardening", () => {
+  it("unexpected errors return a generic 500 with no message echo", async () => {
+    vi.spyOn(repo, "list").mockRejectedValue(new Error("db exploded ya29.SECRET"));
+    const res = await create({ calendar: "Home", title: "x", column: "todo" });
+    expect(res.statusCode).toBe(500);
+    expect(res.json()).toEqual({ error: "Internal error" });
+    expect(res.body).not.toMatch(/exploded|ya29/);
+    expect(logged).toEqual(["Error"]);
+  });
+
+  it("malformed JSON gets a generic 400", async () => {
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/tasks",
+      headers: { "content-type": "application/json" },
+      payload: "{bad ya29.SECRET",
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.body).not.toMatch(/ya29/);
+  });
+
+  it("update: account with neither a mapped id nor a list id fails as not present", async () => {
+    map().put("u1", { localId: "t1", calendar: "Home", column: "todo", googleIds: { a1: "g1" } });
+    db.prepare("UPDATE calendars SET list_ids_json = ? WHERE name = 'Home'").run(JSON.stringify({ a1: "L1" }));
+    const body = (await app.inject({ method: "PATCH", url: "/api/tasks/t1", payload: { title: "x" } })).json();
+    expect(body.results[1]).toEqual({ accountId: "a2", ok: false, error: "task not present in this account" });
+  });
+
+  it("delete: account with neither a mapped id nor a list id fails as not present", async () => {
+    map().put("u1", { localId: "t1", calendar: "Home", column: "todo", googleIds: { a1: "g1" } });
+    db.prepare("UPDATE calendars SET list_ids_json = ? WHERE name = 'Home'").run(JSON.stringify({ a1: "L1" }));
+    const body = (await app.inject({ method: "DELETE", url: "/api/tasks/t1" })).json();
+    expect(body.results).toEqual([
+      { accountId: "a1", ok: true },
+      { accountId: "a2", ok: false, error: "task not present in this account" },
+    ]);
+  });
+
+  it("delete: Google 404 counts as ok and drops that id; other failures keep theirs", async () => {
+    seed();
+    behaviors.a1 = { delete: async () => Promise.reject(Object.assign(new Error("Not Found"), { code: 404 })) };
+    behaviors.a2 = { delete: async () => Promise.reject(Object.assign(new Error("Server"), { code: 500 })) };
+    const body = (await app.inject({ method: "DELETE", url: "/api/tasks/t1" })).json();
+    expect(body.results).toEqual([
+      { accountId: "a1", ok: true },
+      { accountId: "a2", ok: false, error: "Google request failed" },
+    ]);
+    expect(map().get("u1", "t1")?.googleIds).toEqual({ a2: "g2" });
+  });
+
+  it("a failing markNeedsReconnect does not lose the other results", async () => {
+    seed();
+    vi.spyOn(repo, "markNeedsReconnect").mockRejectedValue(new Error("disk full"));
+    behaviors.a1 = { patch: async () => Promise.reject(new InvalidGrantError()) };
+    const res = await app.inject({ method: "PATCH", url: "/api/tasks/t1", payload: { title: "x" } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().results).toEqual([
+      { accountId: "a1", ok: false, error: "needs reconnect" },
+      { accountId: "a2", ok: true },
+    ]);
+  });
+
+  it("delete re-reads the task map in a transaction instead of overwriting concurrent changes", async () => {
+    seed();
+    behaviors.a2 = {
+      delete: async () => {
+        // concurrent change while the fan-out is in flight: an account a3 gets an id
+        map().setGoogleIds("u1", "t1", { a1: "g1", a2: "g2", a3: "g3" });
+        return { data: {} };
+      },
+    };
+    await app.inject({ method: "DELETE", url: "/api/tasks/t1" });
+    expect(map().get("u1", "t1")?.googleIds).toEqual({ a3: "g3" });
+  });
+
+  it("mutate rolls back when the callback throws", () => {
+    seed();
+    expect(() =>
+      map().mutate("u1", "t1", () => {
+        throw new Error("x");
+      }),
+    ).toThrow();
+    expect(map().get("u1", "t1")?.googleIds).toEqual({ a1: "g1", a2: "g2" });
+  });
+
+  it("PATCH due:null clears the due date", async () => {
+    seed();
+    const res = await app.inject({ method: "PATCH", url: "/api/tasks/t1", payload: { due: null } });
+    expect(res.statusCode).toBe(200);
+    expect(patch.mock.calls[0][1].requestBody).toEqual({ due: null });
+  });
+
+  it("PATCH rejects a non-string, non-null due", async () => {
+    seed();
+    const res = await app.inject({ method: "PATCH", url: "/api/tasks/t1", payload: { due: 5 } });
+    expect(res.statusCode).toBe(400);
   });
 });

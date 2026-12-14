@@ -12,6 +12,25 @@ export interface TaskWriteDeps {
   db: Db;
   /** Builds Google clients from a decrypted refresh token. Tests inject a mock. */
   makeClients: (refreshToken: string) => GoogleClients;
+  /** Receives only an error class name, never a message. Defaults to console.error. */
+  logError?: (errorName: string) => void;
+}
+
+/** An error whose message is ours (no Google or secret content) and safe to return to the client. */
+class SafeAccountError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SafeAccountError";
+  }
+}
+
+const NOT_PRESENT = "task not present in this account";
+const GENERIC_FAILURE = "Google request failed";
+
+function isNotFound(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) return false;
+  const e = err as { code?: unknown; status?: unknown; response?: { status?: unknown } };
+  return e.code === 404 || e.status === 404 || e.response?.status === 404;
 }
 
 export class TaskInputError extends Error {
@@ -70,19 +89,30 @@ async function fanOut<T>(
       results.push({ accountId: id, ok: true });
       values[id] = s.value;
     } else if (s.reason instanceof InvalidGrantError) {
-      await deps.repo.markNeedsReconnect(uid, id);
+      try {
+        await deps.repo.markNeedsReconnect(uid, id);
+      } catch (e) {
+        logErr(deps, e);
+      }
       results.push({ accountId: id, ok: false, error: "needs reconnect" });
+    } else if (s.reason instanceof SafeAccountError) {
+      results.push({ accountId: id, ok: false, error: s.reason.message });
     } else {
-      const msg = s.reason instanceof Error ? s.reason.message : String(s.reason);
-      results.push({ accountId: id, ok: false, error: msg });
+      logErr(deps, s.reason);
+      results.push({ accountId: id, ok: false, error: GENERIC_FAILURE });
     }
   }
   return { results, values };
 }
 
+function logErr(deps: TaskWriteDeps, err: unknown): void {
+  const name = err instanceof Error ? err.name : typeof err;
+  (deps.logError ?? ((n) => console.error(`task fan-out failure: ${n}`)))(name);
+}
+
 function requireListId(listIds: Record<string, string> | undefined, accountId: string, calendar: string): string {
   const id = listIds?.[accountId];
-  if (!id) throw new Error(`No list id recorded for calendar "${calendar}"`);
+  if (!id) throw new SafeAccountError(`No list id recorded for calendar "${calendar}"`);
   return id;
 }
 
@@ -107,7 +137,7 @@ export async function createTask(
       requestBody: { title, ...(input.due ? { due: input.due } : {}), status: toGoogleStatus(input.column) },
     });
     const id = res.data?.id;
-    if (!id) throw new Error("Google returned no task id");
+    if (!id) throw new SafeAccountError("Google returned no task id");
     return id;
   });
 
@@ -122,21 +152,21 @@ export async function createTask(
 export async function updateTask(
   uid: string,
   localId: string,
-  patch: { title?: string; due?: string; column?: ColumnId },
+  patch: { title?: string; due?: string | null; column?: ColumnId },
   deps: TaskWriteDeps,
 ): Promise<{ results: AccountResult[] }> {
   const map = createTaskMapRepo(deps.db);
   const entry = map.get(uid, localId);
   if (!entry) throw new TaskNotFoundError();
 
-  const body: { title?: string; due?: string; status?: "needsAction" | "completed"; completed?: null } = {};
+  const body: { title?: string; due?: string | null; status?: "needsAction" | "completed"; completed?: null } = {};
   if (patch.title !== undefined) {
     const t = typeof patch.title === "string" ? patch.title.trim() : "";
     if (!t) throw new TaskInputError("Title cannot be empty");
     body.title = t;
   }
   if (patch.due !== undefined) {
-    if (typeof patch.due !== "string") throw new TaskInputError("Invalid due date");
+    if (patch.due !== null && typeof patch.due !== "string") throw new TaskInputError("Invalid due date");
     body.due = patch.due;
   }
   if (patch.column !== undefined) {
@@ -149,13 +179,16 @@ export async function updateTask(
   const listIds = listIdsFor(deps.db, uid, entry.calendar);
   const accounts = await deps.repo.list(uid);
   const { results } = await fanOut(uid, accounts, deps, async (a, c) => {
-    const tasklist = requireListId(listIds, a.id, entry.calendar);
     const task = entry.googleIds[a.id];
-    if (!task) throw new Error("Task not present in this account");
+    if (!task) throw new SafeAccountError(NOT_PRESENT);
+    const tasklist = requireListId(listIds, a.id, entry.calendar);
     await c.tasks.tasks.patch({ tasklist, task, requestBody: body });
   });
 
-  if (patch.column !== undefined && results.some((r) => r.ok)) map.setColumn(uid, localId, patch.column);
+  const column = patch.column;
+  if (column !== undefined && results.some((r) => r.ok)) {
+    map.mutate(uid, localId, (e) => ({ ...e, column }));
+  }
   return { results };
 }
 
@@ -172,18 +205,23 @@ export async function deleteTask(
   const accounts = await deps.repo.list(uid);
   const { results } = await fanOut(uid, accounts, deps, async (a, c) => {
     const task = entry.googleIds[a.id];
+    const tasklist = listIds?.[a.id];
+    if (!task && !tasklist) throw new SafeAccountError(NOT_PRESENT);
     if (!task) return; // never created in this account: nothing to delete
-    const tasklist = requireListId(listIds, a.id, entry.calendar);
-    await c.tasks.tasks.delete({ tasklist, task });
+    if (!tasklist) throw new SafeAccountError(`No list id recorded for calendar "${entry.calendar}"`);
+    try {
+      await c.tasks.tasks.delete({ tasklist, task });
+    } catch (err) {
+      if (!isNotFound(err)) throw err; // 404: already gone, counts as deleted
+    }
   });
 
-  // Keep ids of accounts whose delete failed so a retry can still reach them.
-  const remaining: Record<string, string> = {};
-  for (const r of results) {
-    const id = entry.googleIds[r.accountId];
-    if (!r.ok && id) remaining[r.accountId] = id;
-  }
-  if (Object.keys(remaining).length === 0) map.remove(uid, localId);
-  else map.setGoogleIds(uid, localId, remaining);
+  // Re-read inside a transaction and drop the ids of accounts that are now gone; failed accounts keep theirs.
+  const okIds = new Set(results.filter((r) => r.ok).map((r) => r.accountId));
+  map.mutate(uid, localId, (cur) => {
+    const remaining: Record<string, string> = {};
+    for (const [acct, gid] of Object.entries(cur.googleIds)) if (!okIds.has(acct)) remaining[acct] = gid;
+    return Object.keys(remaining).length === 0 ? null : { ...cur, googleIds: remaining };
+  });
   return { results };
 }
