@@ -14,7 +14,7 @@ export interface AuthRoutesDeps {
   users: UserRepo;
   /** HMAC secret for session tokens. Defaults to process.env.SESSION_SECRET. */
   sessionSecret?: string;
-  /** Set the Secure flag on the cookie (needed once served over https). */
+  /** Secure flag on the cookie. Defaults to true; set false explicitly for plain-http local development. */
   cookieSecure?: boolean;
   /** Clock, injectable for tests. */
   now?: () => number;
@@ -31,7 +31,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
   const now = deps.now ?? Date.now;
   const limiter = deps.limiter ?? createLoginLimiter({ now });
   const getUserId = createGetUserId(secret, now);
-  const cookieBase = { path: "/", httpOnly: true, sameSite: "lax", secure: deps.cookieSecure === true } as const;
+  const cookieBase = { path: "/", httpOnly: true, sameSite: "lax", secure: deps.cookieSecure !== false } as const;
 
   app.post("/api/auth/login", async (req, reply) => {
     const body = req.body as { username?: unknown; password?: unknown } | null | undefined;
@@ -44,11 +44,11 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
     if (limiter.isBlocked(key)) {
       return reply.code(429).send({ error: "Too many failed attempts. Try again later." });
     }
+    // Count the attempt BEFORE the slow async verify, so concurrent requests cannot all pass the check
+    // above while none has been recorded yet. A successful login clears it again.
+    limiter.recordFailure(key);
     const user = await deps.users.verify(username, password);
-    if (!user) {
-      limiter.recordFailure(key);
-      return reply.code(401).send(GENERIC_FAILURE);
-    }
+    if (!user) return reply.code(401).send(GENERIC_FAILURE);
     limiter.reset(key);
     reply.setCookie(SESSION_COOKIE, signSession(user.id, secret, now()), {
       ...cookieBase,

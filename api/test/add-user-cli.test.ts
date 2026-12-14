@@ -40,9 +40,9 @@ describe("runAddUser", () => {
     await expect(
       runAddUser(["bob"], { db, askPassword: prompter(["correct horse battery", "different one here"]).ask, print: () => {} }),
     ).rejects.toThrow(/do not match/);
-    await expect(
-      runAddUser(["bob"], { db, askPassword: prompter(["short", "short"]).ask, print: () => {} }),
-    ).rejects.toThrow(/at least 8/);
+    const short = prompter(["short", "short"]);
+    await expect(runAddUser(["bob"], { db, askPassword: short.ask, print: () => {} })).rejects.toThrow(/at least 8/);
+    expect(short.asked).toEqual(["Password: "]); // rejected before asking for confirmation
     expect(await createUserRepo(db).exists("bob")).toBe(false);
   });
 

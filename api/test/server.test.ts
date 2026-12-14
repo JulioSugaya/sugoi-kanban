@@ -109,13 +109,16 @@ describe("loadConfig", () => {
     const c = loadConfig({ ...good, PORT: "4000" });
     expect(c.tokenKey).toBe(good.TOKEN_KEY);
     expect(c.redirectUri).toBe("http://localhost:4000/api/oauth/callback");
-    expect(c.cookieSecure).toBe(false);
+    expect(c.cookieSecure).toBe(true);
   });
 
   it("honours OAUTH_REDIRECT_URI and COOKIE_SECURE", () => {
-    const c = loadConfig({ ...good, OAUTH_REDIRECT_URI: "https://x.example/cb", COOKIE_SECURE: "true" });
+    const c = loadConfig({ ...good, OAUTH_REDIRECT_URI: "https://x.example/cb", COOKIE_SECURE: "false" });
     expect(c.redirectUri).toBe("https://x.example/cb");
-    expect(c.cookieSecure).toBe(true);
+    expect(c.cookieSecure).toBe(false);
+    expect(loadConfig({ ...good, COOKIE_SECURE: " FALSE " }).cookieSecure).toBe(false);
+    expect(loadConfig({ ...good, COOKIE_SECURE: "true" }).cookieSecure).toBe(true);
+    expect(loadConfig({ ...good, COOKIE_SECURE: "" }).cookieSecure).toBe(true);
   });
 
   for (const name of Object.keys(good)) {

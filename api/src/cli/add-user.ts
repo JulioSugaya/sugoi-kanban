@@ -10,6 +10,8 @@ import {
   createUserRepo,
   InvalidUserError,
   normalizeUsername,
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
   UsernameTakenError,
 } from "../db/users.js";
 import { isMain } from "../isMain.js";
@@ -41,6 +43,8 @@ export async function runAddUser(args: string[], deps: AddUserDeps): Promise<voi
   if (await users.exists(username)) throw new CliError(`User "${username}" already exists`);
 
   const password = await deps.askPassword("Password: ");
+  if (password.length < PASSWORD_MIN_LENGTH) throw new CliError(`Password must be at least ${PASSWORD_MIN_LENGTH} characters`);
+  if (password.length > PASSWORD_MAX_LENGTH) throw new CliError(`Password must be at most ${PASSWORD_MAX_LENGTH} characters`);
   const again = await deps.askPassword("Repeat password: ");
   if (password !== again) throw new CliError("Passwords do not match");
   try {

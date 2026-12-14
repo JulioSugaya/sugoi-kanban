@@ -42,7 +42,7 @@ access (Cloudflare) comes later, in a separate design.
 - Stack: Vue 3 + TypeScript + Vite, Pinia, Vue Router (web); Node 22 + TypeScript + Fastify (api).
 - Storage: SQLite (one file, `data/sugoi.db`), via `better-sqlite3`.
 - Google APIs: Tasks API and OAuth 2.0 with offline access. Scope: `tasks` plus `openid email`.
-- OAuth redirect for local dev: `http://localhost:3000/api/oauth/callback` (plain http is allowed by Google for localhost only).
+- OAuth redirect for local dev: `http://localhost:5173/api/oauth/callback` (plain http is allowed by Google for localhost only). It goes through the Vite proxy to the API on port 3000, so the callback's relative redirect to `/accounts` lands on the SPA. Set via `OAUTH_REDIRECT_URI`.
 - Consent screen stays in "Testing" during development; only listed test users can link accounts.
 - Secrets in a git-ignored `.env` file: `TOKEN_KEY` (32 bytes, base64), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `STATE_SECRET`.
 - Runs on the user's macOS machine. Node 22 must be installed.
@@ -100,3 +100,8 @@ access (Cloudflare) comes later, in a separate design.
 - Exact visual tokens and component layout.
 - Retry and partial-failure UX for multi-account writes.
 - Test strategy details (unit tests for crypto, storage, and fan-out; API route tests with Fastify inject).
+
+## Known limitations
+
+- Sessions are stateless signed tokens. Logout only clears the cookie; a token stays valid until it expires (7 days). Server-side revocation is a later step that must land before remote access is enabled. Rotating `SESSION_SECRET` is the emergency kill switch: it invalidates every session at once.
+- Login rate limiting is per username and IP, in memory, and resets on restart. A per-IP limit and a cap on concurrent password verifications are deferred to the remote-access step.

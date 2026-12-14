@@ -26,7 +26,7 @@ export interface ServerConfig {
   googleClientId: string;
   googleClientSecret: string;
   redirectUri: string;
-  /** Mark the session cookie Secure (only works over https). */
+  /** Session cookie Secure flag. Defaults to true; COOKIE_SECURE=false turns it off for local http. */
   cookieSecure: boolean;
 }
 
@@ -70,7 +70,8 @@ export function loadConfig(env: Record<string, string | undefined>): ServerConfi
     googleClientId: env.GOOGLE_CLIENT_ID!.trim(),
     googleClientSecret: env.GOOGLE_CLIENT_SECRET!.trim(),
     redirectUri: env.OAUTH_REDIRECT_URI?.trim() || `http://localhost:${port}/api/oauth/callback`,
-    cookieSecure: env.COOKIE_SECURE?.trim().toLowerCase() === "true",
+    // Secure by default; local http development must set COOKIE_SECURE=false explicitly.
+    cookieSecure: env.COOKIE_SECURE?.trim().toLowerCase() !== "false",
   };
 }
 

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
 import cookie from "@fastify/cookie";
 import { openDatabase } from "../src/db/schema.js";
@@ -11,16 +11,22 @@ let users: UserRepo;
 let app: FastifyInstance;
 let clock: number;
 
-async function build(opts: { secure?: boolean } = {}) {
+async function build(opts: { secure?: boolean; omitSecure?: boolean } = {}) {
   process.env.SESSION_SECRET = SECRET;
   const a = Fastify();
   await a.register(cookie);
-  registerAuthRoutes(a, { users, now: () => clock, cookieSecure: opts.secure });
+  registerAuthRoutes(a, { users, now: () => clock, ...(opts.omitSecure ? {} : { cookieSecure: opts.secure ?? false }) });
   await a.ready();
   return a;
 }
 const login = (username: unknown, password: unknown, ip = "10.0.0.1") =>
   app.inject({ method: "POST", url: "/api/auth/login", payload: { username, password }, remoteAddress: ip });
+
+const savedSecret = process.env.SESSION_SECRET;
+afterEach(() => {
+  if (savedSecret === undefined) delete process.env.SESSION_SECRET;
+  else process.env.SESSION_SECRET = savedSecret;
+});
 
 beforeEach(async () => {
   clock = 1_800_000_000_000;
@@ -48,6 +54,20 @@ describe("POST /api/auth/login", () => {
     app = await build({ secure: true });
     const res = await login("alice", "correct horse battery");
     expect(res.cookies.find((x) => x.name === "sid")!.secure).toBe(true);
+  });
+
+  it("defaults to a Secure cookie when cookieSecure is not given", async () => {
+    app = await build({ omitSecure: true });
+    const res = await login("alice", "correct horse battery");
+    expect(res.cookies.find((x) => x.name === "sid")!.secure).toBe(true);
+  });
+
+  it("limits concurrent bad logins: at most 5 reach 401, the rest are 429", async () => {
+    const results = await Promise.all(Array.from({ length: 20 }, () => login("alice", "wrong password!!")));
+    const codes = results.map((r) => r.statusCode);
+    expect(codes.filter((c) => c === 401).length).toBeLessThanOrEqual(5);
+    expect(codes.filter((c) => c === 429).length).toBe(codes.length - codes.filter((c) => c === 401).length);
+    expect(codes.every((c) => c === 401 || c === 429)).toBe(true);
   });
 
   it("returns an identical generic 401 for wrong password and unknown user", async () => {
