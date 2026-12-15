@@ -102,6 +102,18 @@ describe("POST /api/tasks", () => {
     expect(makeClients).not.toHaveBeenCalled();
   });
 
+  it("sends a date-only due (what the web date input gives) to Google as an RFC 3339 timestamp", async () => {
+    expect((await create({ calendar: "Home", title: "x", due: "2026-12-20", column: "todo" })).statusCode).toBe(200);
+    expect(insert.mock.calls[0][1].requestBody.due).toBe("2026-12-20T00:00:00.000Z");
+  });
+
+  it("rejects a malformed or impossible due date without calling Google", async () => {
+    for (const due of ["tomorrow", "2026-02-30"]) {
+      expect((await create({ calendar: "Home", title: "x", due, column: "todo" })).statusCode).toBe(400);
+    }
+    expect(insert).not.toHaveBeenCalled();
+  });
+
   it("inserts once per account and records the task map", async () => {
     const res = await create({ calendar: "Home", title: " Buy milk ", due: "2026-12-20T00:00:00.000Z", column: "doing" });
     expect(res.statusCode).toBe(200);
@@ -392,6 +404,13 @@ describe("hardening", () => {
     map().put("u1", { localId: "t1", calendar: "Home", column: "todo", googleIds: {} });
     await app.inject({ method: "DELETE", url: "/api/tasks/t1" });
     expect(map().get("u1", "t1")).toBeUndefined();
+  });
+
+  it("PATCH sends a date-only due to Google as an RFC 3339 timestamp", async () => {
+    seed();
+    const res = await app.inject({ method: "PATCH", url: "/api/tasks/t1", payload: { due: "2026-12-25" } });
+    expect(res.statusCode).toBe(200);
+    expect(patch.mock.calls[0][1].requestBody).toEqual({ due: "2026-12-25T00:00:00.000Z" });
   });
 
   it("PATCH due:null clears the due date", async () => {

@@ -57,6 +57,20 @@ function isColumn(v: unknown): v is ColumnId {
   return typeof v === "string" && (COLUMN_IDS as readonly string[]).includes(v);
 }
 
+/**
+ * Google Tasks only accepts RFC 3339 timestamps for `due` and keeps just the date part, while the web date
+ * input gives YYYY-MM-DD. Accepts either form and returns midnight UTC of the given date.
+ */
+function toGoogleDue(due: string): string {
+  const day = /^(\d{4}-\d{2}-\d{2})(T.*)?$/.exec(due)?.[1];
+  const midnight = new Date(`${day}T00:00:00.000Z`);
+  // The round trip rejects impossible dates such as 2026-02-30, which Date would roll over.
+  if (!day || Number.isNaN(midnight.getTime()) || midnight.toISOString().slice(0, 10) !== day) {
+    throw new TaskInputError("Invalid due date");
+  }
+  return midnight.toISOString();
+}
+
 function listIdsFor(db: Db, uid: string, calendar: string): Record<string, string> | undefined {
   const r = db.prepare("SELECT list_ids_json FROM calendars WHERE user_id = ? AND name = ?").get(uid, calendar) as
     | { list_ids_json: string }
@@ -125,6 +139,7 @@ export async function createTask(
   if (!isColumn(input.column)) throw new TaskInputError("Invalid column");
   if (typeof input.calendar !== "string" || !input.calendar) throw new TaskInputError("Calendar is required");
   if (input.due !== undefined && typeof input.due !== "string") throw new TaskInputError("Invalid due date");
+  const due = input.due ? toGoogleDue(input.due) : undefined;
   const listIds = listIdsFor(deps.db, uid, input.calendar);
   if (!listIds) throw new TaskInputError(`Unknown calendar "${input.calendar}"`);
 
@@ -133,7 +148,7 @@ export async function createTask(
     const tasklist = await listIdFor(deps, uid, input.calendar, a.id, c);
     const res = await c.tasks.tasks.insert({
       tasklist,
-      requestBody: { title, ...(input.due ? { due: input.due } : {}), status: toGoogleStatus(input.column) },
+      requestBody: { title, ...(due ? { due } : {}), status: toGoogleStatus(input.column) },
     });
     const id = res.data?.id;
     if (!id) throw new SafeAccountError("Google returned no task id");
@@ -166,7 +181,7 @@ export async function updateTask(
   }
   if (patch.due !== undefined) {
     if (patch.due !== null && typeof patch.due !== "string") throw new TaskInputError("Invalid due date");
-    body.due = patch.due;
+    body.due = patch.due === null ? null : toGoogleDue(patch.due);
   }
   if (patch.column !== undefined) {
     if (!isColumn(patch.column)) throw new TaskInputError("Invalid column");
