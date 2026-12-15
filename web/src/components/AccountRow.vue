@@ -15,11 +15,15 @@ function onColor(e: Event) {
 </script>
 
 <template>
-  <li class="account-row" data-test="account-row">
+  <li class="item-row" data-test="account-row">
     <input type="color" :value="account.color" :aria-label="`Color for ${account.email}`" @change="onColor" />
-    <span class="email">{{ account.email }}</span>
-    <template v-if="account.needsReconnect">
-      <span class="badge">Needs reconnect</span>
+    <span class="who">
+      <strong>{{ account.name }}</strong>
+      <span class="email">{{ account.email }}</span>
+    </span>
+    <template v-if="account.needsReconnect || account.nameMissing">
+      <span v-if="account.needsReconnect" class="badge">Needs reconnect</span>
+      <span v-else class="hint">Reconnect to get the name</span>
       <button type="button" data-test="reconnect" @click="emit('reconnect')">Reconnect</button>
     </template>
     <button type="button" data-test="delete" @click="emit('delete')">Delete</button>

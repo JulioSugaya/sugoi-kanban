@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { createTask, deleteTask, TaskInputError, TaskNotFoundError, updateTask, type TaskWriteDeps } from "./write.js";
+import { createTask, deleteTask, TaskInputError, TaskNotFoundError, updateTask, type TaskPatch, type TaskWriteDeps } from "./write.js";
 import type { ColumnId } from "./taskMap.js";
 
 export interface TaskRoutesDeps extends TaskWriteDeps {
@@ -32,11 +32,25 @@ function registerRoutes(app: FastifyInstance, deps: TaskRoutesDeps): void {
   app.post("/api/tasks", async (req, reply) => {
     const uid = deps.getUserId(req);
     if (!uid) return reply.code(401).send({ error: "Not logged in" });
-    const b = (req.body ?? {}) as { calendar?: string; title?: string; due?: string; column?: ColumnId };
+    const b = (req.body ?? {}) as {
+      calendar?: string;
+      title?: string;
+      description?: string;
+      due?: string;
+      column?: ColumnId;
+      assignee?: string;
+    };
     try {
       return await createTask(
         uid,
-        { calendar: b.calendar as string, title: b.title as string, due: b.due, column: b.column as ColumnId },
+        {
+          calendar: b.calendar as string,
+          title: b.title as string,
+          description: b.description,
+          due: b.due,
+          column: b.column as ColumnId,
+          assignee: b.assignee as string,
+        },
         deps,
       );
     } catch (err) {
@@ -48,9 +62,9 @@ function registerRoutes(app: FastifyInstance, deps: TaskRoutesDeps): void {
     const uid = deps.getUserId(req);
     if (!uid) return reply.code(401).send({ error: "Not logged in" });
     const { localId } = req.params as { localId: string };
-    const b = (req.body ?? {}) as { title?: string; due?: string | null; column?: ColumnId };
+    const b = (req.body ?? {}) as TaskPatch;
     try {
-      return await updateTask(uid, localId, { title: b.title, due: b.due, column: b.column }, deps);
+      return await updateTask(uid, localId, b, deps);
     } catch (err) {
       return sendError(err, reply);
     }

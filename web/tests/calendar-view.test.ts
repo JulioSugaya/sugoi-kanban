@@ -5,7 +5,6 @@ import { flushPromises, mount } from '@vue/test-utils'
 vi.mock('../src/api', () => ({
   listAccounts: vi.fn(),
   listCalendars: vi.fn(),
-  createCalendar: vi.fn(),
   getMonth: vi.fn(),
 }))
 
@@ -19,12 +18,12 @@ const card = (id: string, accountId: string, color: string, title = `Task ${id}`
 
 async function mountView(opts: { names?: string[]; days?: Record<string, any[]>; results?: any[] } = {}) {
   m.listAccounts.mockResolvedValue([
-    { id: 'a1', email: 'ann@x.com', color: '#ff0000' },
-    { id: 'a2', email: 'bob@x.com', color: '#00ff00' },
+    { id: 'a1', email: 'ann@x.com', name: 'Ann Lee', color: '#ff0000' },
+    { id: 'a2', email: 'bob@x.com', name: 'Bob Ray', color: '#00ff00' },
   ])
-  m.listCalendars.mockResolvedValue(opts.names ?? ['Home', 'Work'])
+  m.listCalendars.mockResolvedValue((opts.names ?? ['Home', 'Work']).map((name) => ({ name, color: '#123456' })))
   m.getMonth.mockResolvedValue({ days: opts.days ?? {}, results: opts.results ?? [] })
-  const w = mount(CalendarView)
+  const w = mount(CalendarView, { global: { stubs: { RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } } } })
   await flushPromises()
   return w
 }
@@ -50,19 +49,19 @@ describe('CalendarView', () => {
     expect(m.getMonth).toHaveBeenCalledWith('Home', 2026, 4)
   })
 
-  it('with no names shows the prompt, no grid, and a create form', async () => {
+  it('with no calendars shows no grid and links to the screen that creates them', async () => {
     const w = await mountView({ names: [] })
-    expect(w.text()).toContain('Create a calendar first')
-    expect(w.get('[data-testid="empty-note"]').text()).toMatch(/form (on this screen|below)/i)
-    expect(w.find('input[data-testid="new-calendar"]').exists()).toBe(true)
+    expect(w.get('a[href="/calendars"]').text()).toContain('Create a calendar first')
+    expect(w.find('form').exists()).toBe(false)
     expect(w.find('[data-testid="month-grid"]').exists()).toBe(false)
-    m.createCalendar.mockResolvedValue({ name: 'Home', results: [] })
-    m.listCalendars.mockResolvedValue(['Home'])
-    await w.find('[data-testid="new-calendar"]').setValue('Home')
-    await w.find('form').trigger('submit')
-    await flushPromises()
-    expect(m.createCalendar).toHaveBeenCalledWith('Home')
-    expect(w.find('[data-testid="month-grid"]').exists()).toBe(true)
+  })
+
+  it('has no create form and shows the calendar color on the dot and the weekday header', async () => {
+    const w = await mountView()
+    expect(w.find('form').exists()).toBe(false)
+    for (const el of [w.get('[data-testid="calendar-dot"]'), w.get('[data-testid="weekday"]')]) {
+      expect((el.element as HTMLElement).style.backgroundColor).toBe(colorOf('#123456'))
+    }
   })
 
   it('shows month and year and navigates with loadMonth', async () => {
@@ -96,6 +95,12 @@ describe('CalendarView', () => {
     expect(colors[1]).toBe(colorOf('#00ff00'))
     expect(colors[0]).not.toBe(colors[1])
     expect(chips[0].text()).toContain('Task 1')
+  })
+
+  it('marks only finished tasks as done', async () => {
+    const done = { ...card('1', 'a1', '#ff0000'), column: 'done' }
+    const w = await mountView({ days: { '2026-04-10': [done, card('2', 'a1', '#ff0000')] } })
+    expect(w.findAll('[data-testid="chip"]').map((c) => c.classes('done'))).toEqual([true, false])
   })
 
   it('caps at three chips and shows +N more', async () => {

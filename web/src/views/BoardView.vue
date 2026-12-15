@@ -2,13 +2,15 @@
 import { computed, onMounted, ref } from 'vue'
 import { COLUMNS } from '../../../shared/status'
 import type { BoardCard, ColumnId } from '../api'
+import { COLUMN_LABELS } from '../columns'
+import { displayNames } from '../names'
 import { useBoardStore } from '../stores/board'
 import { useCalendarStore } from '../stores/calendar'
 import { useAccountsStore } from '../stores/accounts'
+import CalendarPicker from '../components/CalendarPicker.vue'
 import BoardColumn from '../components/BoardColumn.vue'
 import ModalDialog from '../components/ModalDialog.vue'
-
-const LABELS: Record<ColumnId, string> = { todo: 'To do', doing: 'Doing', blocked: 'Blocked', done: 'Done' }
+import TaskFields, { type TaskDraft } from '../components/TaskFields.vue'
 
 const board = useBoardStore()
 const calendar = useCalendarStore()
@@ -19,19 +21,23 @@ const loadError = ref(false)
 const actionError = ref(false)
 const actionMessage = ref('That change could not be saved.')
 
-const editing = ref<{ id: string; title: string; due: string; column: ColumnId } | null>(null)
-const editTitleMissing = ref(false)
-
-const adding = ref(false)
-/** The last create was rejected by every account, so nothing was saved. */
-const createRejected = ref(false)
-const title = ref('')
-const due = ref('')
-const column = ref<ColumnId>('todo')
+/** A save is running; a second submit is ignored so it cannot write twice. */
+const saving = ref(false)
+/** The last save was rejected by every account it went to, so nothing changed and the form stays open. */
+const rejected = ref(false)
 const titleMissing = ref(false)
+const assigneeMissing = ref(false)
+
+const editing = ref<(TaskDraft & { id: string }) | null>(null)
+const adding = ref(false)
+const blank = (): TaskDraft => ({ title: '', description: '', due: '', column: 'todo', assignee: '' })
+/** Kept while the dialog is closed, so closing it by accident loses nothing. */
+const draft = ref<TaskDraft>(blank())
+
+const names = computed(() => displayNames(accounts.accounts))
 
 const columns = computed(() =>
-  COLUMNS.map((id) => ({ id, label: LABELS[id], cards: board.cards.filter((c) => c.column === id) })),
+  COLUMNS.map((id) => ({ id, label: COLUMN_LABELS[id], cards: board.cards.filter((c) => c.column === id) })),
 )
 
 const failures = computed(() =>
@@ -67,66 +73,88 @@ async function onDrop(target: ColumnId) {
   }
 }
 
-function openEdit(card: BoardCard) {
-  editTitleMissing.value = false
+function resetMessages() {
+  titleMissing.value = false
+  assigneeMissing.value = false
   actionError.value = false
-  editing.value = { id: card.id, title: card.title, due: (card.due ?? '').slice(0, 10), column: card.column }
+  rejected.value = false
+}
+
+function openEdit(card: BoardCard) {
+  resetMessages()
+  editing.value = {
+    id: card.id,
+    title: card.title,
+    description: card.description ?? '',
+    due: (card.due ?? '').slice(0, 10),
+    column: card.column,
+    assignee: card.accountId,
+  }
+}
+
+function openAdd() {
+  resetMessages()
+  if (!names.value[draft.value.assignee]) draft.value.assignee = accounts.accounts[0]?.id ?? ''
+  adding.value = true
+}
+
+/** Validates the draft and runs `write`. True when at least one account took it, i.e. the form can close. */
+async function save(d: TaskDraft, write: (title: string) => Promise<void>): Promise<boolean> {
+  if (saving.value) return false
+  resetMessages()
+  const title = d.title.trim()
+  titleMissing.value = !title
+  assigneeMissing.value = !d.assignee
+  if (!title || !d.assignee) return false
+  actionMessage.value = 'That change could not be saved.'
+  saving.value = true
+  try {
+    await write(title)
+    rejected.value = board.results.length > 0 && !board.results.some((r) => r.ok)
+    return !rejected.value
+  } catch {
+    actionError.value = true
+    return false
+  } finally {
+    saving.value = false
+  }
 }
 
 async function submitEdit() {
   const e = editing.value
   if (!e) return
-  const t = e.title.trim()
-  editTitleMissing.value = !t
-  if (!t) return
-  actionError.value = false
-  actionMessage.value = 'That change could not be saved.'
-  try {
-    await board.update(e.id, { title: t, due: e.due || null, column: e.column })
-    editing.value = null
-  } catch {
-    actionError.value = true
-  }
+  const saved = await save(e, (title) =>
+    board.update(e.id, { title, description: e.description, due: e.due || null, column: e.column, assignee: e.assignee }),
+  )
+  // Another card may have been opened meanwhile.
+  if (saved && editing.value === e) editing.value = null
+}
+
+async function submit() {
+  const d = draft.value
+  const saved = await save(d, (title) =>
+    board.create({
+      title,
+      ...(d.description.trim() ? { description: d.description } : {}),
+      ...(d.due ? { due: d.due } : {}),
+      column: d.column,
+      assignee: d.assignee,
+    }),
+  )
+  if (!saved) return
+  adding.value = false
+  draft.value = blank()
 }
 
 async function deleteEditing() {
   const e = editing.value
   if (!e) return
-  if (!window.confirm(`Delete "${e.title}" from every account?`)) return
+  if (!window.confirm(`Delete "${e.title}"? It is also deleted from Google Tasks.`)) return
   actionError.value = false
   actionMessage.value = 'That task could not be deleted.'
   try {
     await board.remove(e.id)
     editing.value = null
-  } catch {
-    actionError.value = true
-  }
-}
-
-function openAdd() {
-  titleMissing.value = false
-  actionError.value = false
-  createRejected.value = false
-  adding.value = true
-}
-
-async function submit() {
-  const t = title.value.trim()
-  titleMissing.value = !t
-  if (!t) return
-  actionError.value = false
-  createRejected.value = false
-  actionMessage.value = 'That change could not be saved.'
-  try {
-    await board.create({ title: t, ...(due.value ? { due: due.value } : {}), column: column.value })
-    if (board.results.length && !board.results.some((r) => r.ok)) {
-      createRejected.value = true
-      return
-    }
-    adding.value = false
-    title.value = ''
-    due.value = ''
-    column.value = 'todo'
   } catch {
     actionError.value = true
   }
@@ -146,37 +174,25 @@ onMounted(async () => {
 <template>
   <main class="board-view">
     <header class="page-head">
-      <select
-        v-if="calendar.names.length"
-        data-testid="calendar-select"
-        class="title-select"
-        :value="calendar.selected"
-        aria-label="Calendar"
-        @change="select(($event.target as HTMLSelectElement).value)"
-      >
-        <option v-for="n in calendar.names" :key="n" :value="n">{{ n }}</option>
-      </select>
-      <p v-else>Create a calendar first</p>
+      <CalendarPicker @select="select" />
       <button v-if="calendar.names.length" type="button" class="primary" data-testid="new-task" @click="openAdd">New task</button>
     </header>
 
     <ModalDialog v-if="adding" title="New task" @close="adding = false">
       <form class="stacked" @submit.prevent="submit">
-        <label>Title <input v-model="title" data-testid="new-title" autofocus /></label>
-        <span v-if="titleMissing" role="alert">Title is required.</span>
-        <label>Due date <input v-model="due" data-testid="new-due" type="date" /></label>
-        <label>
-          Status
-          <select v-model="column" data-testid="new-column">
-            <option v-for="id in COLUMNS" :key="id" :value="id">{{ LABELS[id] }}</option>
-          </select>
-        </label>
+        <TaskFields
+          v-model="draft"
+          prefix="new"
+          :names="names"
+          :title-missing="titleMissing"
+          :assignee-missing="assigneeMissing"
+        />
         <p v-if="actionError" role="alert">{{ actionMessage }}</p>
-        <template v-if="createRejected">
+        <template v-if="rejected">
           <p v-for="f in failures" :key="f" role="alert">{{ f }}</p>
         </template>
         <div class="actions">
-          <button type="submit">Add</button>
+          <button type="submit" :disabled="saving">Add</button>
           <button type="button" @click="adding = false">Cancel</button>
         </div>
       </form>
@@ -184,18 +200,19 @@ onMounted(async () => {
 
     <ModalDialog v-if="editing" title="Edit task" side @close="editing = null">
       <form data-testid="edit-form" class="stacked" @submit.prevent="submitEdit">
-        <label>Title <input v-model="editing.title" data-testid="edit-title" autofocus /></label>
-        <span v-if="editTitleMissing" role="alert">Title is required.</span>
-        <label>Due date <input v-model="editing.due" data-testid="edit-due" type="date" /></label>
-        <label>
-          Status
-          <select v-model="editing.column" data-testid="edit-column">
-            <option v-for="id in COLUMNS" :key="id" :value="id">{{ LABELS[id] }}</option>
-          </select>
-        </label>
+        <TaskFields
+          v-model="editing"
+          prefix="edit"
+          :names="names"
+          :title-missing="titleMissing"
+          :assignee-missing="assigneeMissing"
+        />
         <p v-if="actionError" role="alert">{{ actionMessage }}</p>
+        <template v-if="rejected">
+          <p v-for="f in failures" :key="f" role="alert">{{ f }}</p>
+        </template>
         <div class="actions">
-          <button type="submit">Save</button>
+          <button type="submit" :disabled="saving">Save</button>
           <button type="button" data-testid="edit-cancel" @click="editing = null">Cancel</button>
           <button type="button" class="danger" data-testid="edit-delete" @click="deleteEditing">Delete</button>
         </div>
@@ -209,6 +226,7 @@ onMounted(async () => {
         :key="c.id"
         :title="c.label"
         :cards="c.cards"
+        :names="names"
         @drag-start="dragging = $event"
         @drag-end="dragging = null"
         @select="openEdit"

@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { AccountRepo, StoredAccount } from "../db/accounts.js";
 import type { Db } from "../db/schema.js";
-import { InvalidGrantError, withGoogle, type GoogleClients } from "../google/client.js";
+import type { GoogleClients } from "../google/client.js";
+import { fanOut, isNotFound, SafeAccountError } from "../google/fanOut.js";
 import { ensureListId, type AccountResult } from "../calendars/api.js";
-import { COLUMN_IDS, createTaskMapRepo, type ColumnId } from "./taskMap.js";
+import { COLUMN_IDS, createTaskMapRepo, type ColumnId, type TaskMapEntry } from "./taskMap.js";
 
 export type { AccountResult };
 
@@ -16,22 +17,8 @@ export interface TaskWriteDeps {
   logError?: (errorName: string) => void;
 }
 
-/** An error whose message is ours (no Google or secret content) and safe to return to the client. */
-class SafeAccountError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "SafeAccountError";
-  }
-}
-
-const NOT_PRESENT = "task not present in this account";
-const GENERIC_FAILURE = "Google request failed";
-
-function isNotFound(err: unknown): boolean {
-  if (typeof err !== "object" || err === null) return false;
-  const e = err as { code?: unknown; status?: unknown; response?: { status?: unknown } };
-  return e.code === 404 || e.status === 404 || e.response?.status === 404;
-}
+/** Google's limit for the notes field of a task. */
+const DESCRIPTION_MAX_LENGTH = 8192;
 
 export class TaskInputError extends Error {
   constructor(message: string) {
@@ -78,60 +65,30 @@ function listIdsFor(db: Db, uid: string, calendar: string): Record<string, strin
   return r ? (JSON.parse(r.list_ids_json) as Record<string, string>) : undefined;
 }
 
-/**
- * Runs `op` for every account with Promise.allSettled. Failures are reported per account; invalid_grant also
- * marks the account needs_reconnect. Returns the results plus each successful op's value.
- */
-async function fanOut<T>(
-  uid: string,
-  accounts: StoredAccount[],
-  deps: TaskWriteDeps,
-  op: (account: StoredAccount, clients: GoogleClients) => Promise<T>,
-): Promise<{ results: AccountResult[]; values: Record<string, T> }> {
-  const settled = await Promise.allSettled(
-    accounts.map(async (a) => {
-      const rt = await deps.repo.getRefreshToken(uid, a.id);
-      return withGoogle(deps.makeClients(rt), (c) => op(a, c));
-    }),
-  );
-  const results: AccountResult[] = [];
-  const values: Record<string, T> = {};
-  for (let i = 0; i < accounts.length; i++) {
-    const id = accounts[i].id;
-    const s = settled[i];
-    if (s.status === "fulfilled") {
-      results.push({ accountId: id, ok: true });
-      values[id] = s.value;
-    } else if (s.reason instanceof InvalidGrantError) {
-      try {
-        await deps.repo.markNeedsReconnect(uid, id);
-      } catch (e) {
-        logErr(deps, e);
-      }
-      results.push({ accountId: id, ok: false, error: "needs reconnect" });
-    } else if (s.reason instanceof SafeAccountError) {
-      results.push({ accountId: id, ok: false, error: s.reason.message });
-    } else {
-      logErr(deps, s.reason);
-      results.push({ accountId: id, ok: false, error: GENERIC_FAILURE });
-    }
-  }
-  return { results, values };
-}
-
-function logErr(deps: TaskWriteDeps, err: unknown): void {
-  const name = err instanceof Error ? err.name : typeof err;
-  (deps.logError ?? ((n) => console.error(`task fan-out failure: ${n}`)))(name);
-}
-
 /** The account's list for the calendar; a missing one is created on demand and recorded (repairable state). */
 function listIdFor(deps: TaskWriteDeps, uid: string, calendar: string, accountId: string, c: GoogleClients): Promise<string> {
   return ensureListId(deps.db, uid, calendar, accountId, c);
 }
 
+function toGoogleNotes(description: unknown): string {
+  if (typeof description !== "string") throw new TaskInputError("Invalid description");
+  const notes = description.trim();
+  if (notes.length > DESCRIPTION_MAX_LENGTH) {
+    throw new TaskInputError(`Description must be at most ${DESCRIPTION_MAX_LENGTH} characters`);
+  }
+  return notes;
+}
+
+function requireAssignee(accounts: StoredAccount[], assignee: unknown): StoredAccount {
+  const account = accounts.find((a) => a.id === assignee);
+  if (!account) throw new TaskInputError("Unknown assignee");
+  return account;
+}
+
+/** Creates the task in the assignee's account only. */
 export async function createTask(
   uid: string,
-  input: { calendar: string; title: string; due?: string; column: ColumnId },
+  input: { calendar: string; title: string; description?: string; due?: string; column: ColumnId; assignee: string },
   deps: TaskWriteDeps,
 ): Promise<{ localId: string; results: AccountResult[] }> {
   const title = typeof input.title === "string" ? input.title.trim() : "";
@@ -140,45 +97,80 @@ export async function createTask(
   if (typeof input.calendar !== "string" || !input.calendar) throw new TaskInputError("Calendar is required");
   if (input.due !== undefined && typeof input.due !== "string") throw new TaskInputError("Invalid due date");
   const due = input.due ? toGoogleDue(input.due) : undefined;
+  const notes = input.description === undefined ? "" : toGoogleNotes(input.description);
   const listIds = listIdsFor(deps.db, uid, input.calendar);
   if (!listIds) throw new TaskInputError(`Unknown calendar "${input.calendar}"`);
+  const assignee = requireAssignee(await deps.repo.list(uid), input.assignee);
 
-  const accounts = await deps.repo.list(uid);
-  const { results, values } = await fanOut(uid, accounts, deps, async (a, c) => {
-    const tasklist = await listIdFor(deps, uid, input.calendar, a.id, c);
-    const res = await c.tasks.tasks.insert({
-      tasklist,
-      requestBody: { title, ...(due ? { due } : {}), status: toGoogleStatus(input.column) },
-    });
-    const id = res.data?.id;
-    if (!id) throw new SafeAccountError("Google returned no task id");
-    return id;
-  });
+  const { results, values } = await fanOut(uid, [assignee], deps, (a, c) =>
+    insertTask(uid, input.calendar, { title, notes, due, column: input.column }, a, c, deps),
+  );
 
   const localId = randomUUID();
-  // With no successful account there is nothing to map; do not record the task.
+  // When the write failed there is nothing to map; do not record the task.
   if (Object.keys(values).length > 0) {
     createTaskMapRepo(deps.db).put(uid, { localId, calendar: input.calendar, column: input.column, googleIds: values });
   }
   return { localId, results };
 }
 
+/** Inserts the task in one account and returns its Google id. */
+async function insertTask(
+  uid: string,
+  calendar: string,
+  task: { title: string; notes: string; due?: string; column: ColumnId },
+  account: StoredAccount,
+  c: GoogleClients,
+  deps: TaskWriteDeps,
+): Promise<string> {
+  const tasklist = await listIdFor(deps, uid, calendar, account.id, c);
+  const res = await c.tasks.tasks.insert({
+    tasklist,
+    requestBody: {
+      title: task.title,
+      ...(task.notes ? { notes: task.notes } : {}),
+      ...(task.due ? { due: task.due } : {}),
+      status: toGoogleStatus(task.column),
+    },
+  });
+  const id = res.data?.id;
+  if (!id) throw new SafeAccountError("Google returned no task id");
+  return id;
+}
+
+export interface TaskPatch {
+  title?: string;
+  description?: string;
+  due?: string | null;
+  column?: ColumnId;
+  /** Account id. Changing it moves the task, which needs title, description and due as well. */
+  assignee?: string;
+}
+
+/** Updates the task where it lives, or moves it when the patch names another assignee. */
 export async function updateTask(
   uid: string,
   localId: string,
-  patch: { title?: string; due?: string | null; column?: ColumnId },
+  patch: TaskPatch,
   deps: TaskWriteDeps,
 ): Promise<{ results: AccountResult[] }> {
   const map = createTaskMapRepo(deps.db);
   const entry = map.get(uid, localId);
   if (!entry) throw new TaskNotFoundError();
 
-  const body: { title?: string; due?: string | null; status?: "needsAction" | "completed"; completed?: null } = {};
+  const body: {
+    title?: string;
+    notes?: string;
+    due?: string | null;
+    status?: "needsAction" | "completed";
+    completed?: null;
+  } = {};
   if (patch.title !== undefined) {
     const t = typeof patch.title === "string" ? patch.title.trim() : "";
     if (!t) throw new TaskInputError("Title cannot be empty");
     body.title = t;
   }
+  if (patch.description !== undefined) body.notes = toGoogleNotes(patch.description);
   if (patch.due !== undefined) {
     if (patch.due !== null && typeof patch.due !== "string") throw new TaskInputError("Invalid due date");
     body.due = patch.due === null ? null : toGoogleDue(patch.due);
@@ -188,21 +180,70 @@ export async function updateTask(
     body.status = toGoogleStatus(patch.column);
     if (body.status === "needsAction") body.completed = null;
   }
-  if (Object.keys(body).length === 0) throw new TaskInputError("Nothing to update");
 
   const accounts = await deps.repo.list(uid);
-  const { results } = await fanOut(uid, accounts, deps, async (a, c) => {
-    const task = entry.googleIds[a.id];
-    if (!task) throw new SafeAccountError(NOT_PRESENT);
+  const owners = accounts.filter((a) => entry.googleIds[a.id]);
+  const patchCopy = async (a: StoredAccount, c: GoogleClients) => {
     const tasklist = await listIdFor(deps, uid, entry.calendar, a.id, c);
-    await c.tasks.tasks.patch({ tasklist, task, requestBody: body });
-  });
+    await c.tasks.tasks.patch({ tasklist, task: entry.googleIds[a.id], requestBody: body });
+    return entry.googleIds[a.id];
+  };
 
-  const column = patch.column;
-  if (column !== undefined && results.some((r) => r.ok)) {
-    map.mutate(uid, localId, (e) => ({ ...e, column }));
+  const assignee = patch.assignee === undefined ? undefined : requireAssignee(accounts, patch.assignee);
+  if (!assignee || (owners.length === 1 && owners[0].id === assignee.id)) {
+    if (Object.keys(body).length === 0) throw new TaskInputError("Nothing to update");
+    const { results } = await fanOut(uid, owners, deps, patchCopy);
+    const column = patch.column;
+    if (column !== undefined && results.some((r) => r.ok)) {
+      map.mutate(uid, localId, (e) => ({ ...e, column }));
+    }
+    return { results };
   }
-  return { results };
+
+  // Move: write the assignee's copy first and delete the others only once it exists, so a failure never loses the task.
+  const { title, notes, due } = body;
+  if (title === undefined || notes === undefined || due === undefined) {
+    throw new TaskInputError("Changing the assignee needs the title, description and due date");
+  }
+  const column = patch.column ?? entry.column;
+  const { results, values } = await fanOut(uid, [assignee], deps, (a, c) =>
+    entry.googleIds[a.id]
+      ? patchCopy(a, c)
+      : insertTask(uid, entry.calendar, { title, notes, due: due ?? undefined, column }, a, c, deps),
+  );
+  if (!results[0].ok) return { results };
+  map.mutate(uid, localId, (e) => ({ ...e, column, googleIds: { ...e.googleIds, ...values } }));
+  const others = owners.filter((a) => a.id !== assignee.id);
+  const deleted = await deleteCopies(uid, localId, entry, others, deps);
+  return { results: [...results, ...deleted] };
+}
+
+/**
+ * Deletes the task from the given accounts and drops their ids from the task map. An id whose delete failed is
+ * kept, so the delete can be retried.
+ */
+async function deleteCopies(
+  uid: string,
+  localId: string,
+  entry: TaskMapEntry,
+  accounts: StoredAccount[],
+  deps: TaskWriteDeps,
+): Promise<AccountResult[]> {
+  const { results } = await fanOut(uid, accounts, deps, async (a, c) => {
+    const tasklist = await listIdFor(deps, uid, entry.calendar, a.id, c);
+    try {
+      await c.tasks.tasks.delete({ tasklist, task: entry.googleIds[a.id] });
+    } catch (err) {
+      if (!isNotFound(err)) throw err; // 404: already gone, counts as deleted
+    }
+  });
+  const gone = new Set(results.filter((r) => r.ok).map((r) => r.accountId));
+  // mutate re-reads the entry, so a change made while Google was being called is not overwritten.
+  createTaskMapRepo(deps.db).mutate(uid, localId, (cur) => ({
+    ...cur,
+    googleIds: Object.fromEntries(Object.entries(cur.googleIds).filter(([id]) => !gone.has(id))),
+  }));
+  return results;
 }
 
 export async function deleteTask(
@@ -214,28 +255,14 @@ export async function deleteTask(
   const entry = map.get(uid, localId);
   if (!entry) throw new TaskNotFoundError();
 
-  const listIds = listIdsFor(deps.db, uid, entry.calendar);
   const accounts = await deps.repo.list(uid);
-  const { results } = await fanOut(uid, accounts, deps, async (a, c) => {
-    const task = entry.googleIds[a.id];
-    const recorded = listIds?.[a.id];
-    if (!task && !recorded) throw new SafeAccountError(NOT_PRESENT);
-    if (!task) return; // never created in this account: nothing to delete
-    const tasklist = recorded ?? (await listIdFor(deps, uid, entry.calendar, a.id, c));
-    try {
-      await c.tasks.tasks.delete({ tasklist, task });
-    } catch (err) {
-      if (!isNotFound(err)) throw err; // 404: already gone, counts as deleted
-    }
-  });
-
-  // Re-read inside a transaction. Keep ids only for accounts whose delete failed in a retryable way; ids of
-  // accounts that succeeded, were not present, or are no longer connected (not in results) are dropped.
-  const retry = new Set(results.filter((r) => !r.ok && r.error !== NOT_PRESENT).map((r) => r.accountId));
+  const owners = accounts.filter((a) => entry.googleIds[a.id]);
+  const results = await deleteCopies(uid, localId, entry, owners, deps);
+  // Keep only ids that can still be retried; those of accounts no longer connected are dropped.
+  const connected = new Set(accounts.map((a) => a.id));
   map.mutate(uid, localId, (cur) => {
-    const remaining: Record<string, string> = {};
-    for (const [acct, gid] of Object.entries(cur.googleIds)) if (retry.has(acct)) remaining[acct] = gid;
-    return Object.keys(remaining).length === 0 ? null : { ...cur, googleIds: remaining };
+    const left = Object.entries(cur.googleIds).filter(([id]) => connected.has(id));
+    return left.length === 0 ? null : { ...cur, googleIds: Object.fromEntries(left) };
   });
   return { results };
 }

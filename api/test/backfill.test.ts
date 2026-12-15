@@ -67,19 +67,15 @@ describe("account linked after a calendar exists (F1)", () => {
     };
   }
 
-  it("creates the existing calendars' lists on link, then a task create writes to both accounts", async () => {
+  it("creates the existing calendars' lists on link, then a task can be assigned to the new account", async () => {
     await createAppCalendar("u1", "Home", { repo, db, makeClients });
     expect(stored("Home")).toEqual({ a1: "list-a1" });
 
     await handleCallback({ code: "c" }, "u1", oauthDeps());
     expect(stored("Home")).toEqual({ a1: "list-a1", a2: "list-a2" });
 
-    const out = await createTask("u1", { calendar: "Home", title: "Milk", column: "todo" }, { repo, db, makeClients });
-    expect(out.results).toEqual([
-      { accountId: "a1", ok: true },
-      { accountId: "a2", ok: true },
-    ]);
-    expect(taskInsert).toHaveBeenCalledWith("a1", expect.objectContaining({ tasklist: "list-a1" }));
+    const out = await createTask("u1", { calendar: "Home", title: "Milk", column: "todo", assignee: "a2" }, { repo, db, makeClients });
+    expect(out.results).toEqual([{ accountId: "a2", ok: true }]);
     expect(taskInsert).toHaveBeenCalledWith("a2", expect.objectContaining({ tasklist: "list-a2" }));
   });
 
@@ -97,7 +93,7 @@ describe("account linked after a calendar exists (F1)", () => {
     expect((await repo.list("u1")).map((a) => a.id)).toEqual(["a1", "a2"]);
     expect(stored("Home")).toEqual({ a1: "list-a1" });
     failLists.clear();
-    const out = await createTask("u1", { calendar: "Home", title: "Milk", column: "todo" }, { repo, db, makeClients });
+    const out = await createTask("u1", { calendar: "Home", title: "Milk", column: "todo", assignee: "a2" }, { repo, db, makeClients });
     expect(out.results.every((r) => r.ok)).toBe(true);
     expect(stored("Home")).toEqual({ a1: "list-a1", a2: "list-a2" });
   });

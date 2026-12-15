@@ -163,7 +163,7 @@ describe("routes", () => {
     expect(res.statusCode).toBe(200);
     expect(res.json().name).toBe("Home");
     expect(res.json().results).toHaveLength(2);
-    expect((await app.inject({ method: "GET", url: "/api/calendars" })).json()).toEqual(["Home"]);
+    expect((await app.inject({ method: "GET", url: "/api/calendars" })).json()).toEqual([{ name: "Home", color: "#0b66d8" }]);
   });
 
   it("POST 400 on empty, missing body and duplicate, with no Google calls", async () => {

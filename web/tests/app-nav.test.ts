@@ -15,7 +15,7 @@ async function setup(username: string | null) {
   auth.checked = true
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: ['/board', '/calendar', '/accounts', '/login'].map((path) => ({ path, component: Stub })),
+    routes: ['/board', '/calendar', '/calendars', '/accounts', '/login'].map((path) => ({ path, component: Stub })),
   })
   await router.push('/board')
   const w = mount(App, { global: { plugins: [pinia, router] } })
@@ -26,11 +26,22 @@ async function setup(username: string | null) {
 beforeEach(() => vi.restoreAllMocks())
 
 describe('App header', () => {
-  it('renders links to Board, Calendar and Accounts', async () => {
+  it('renders links to every screen', async () => {
     const { w } = await setup('ann')
     const links = w.findAll('header a')
-    expect(links.map((a) => a.attributes('href'))).toEqual(['/board', '/calendar', '/accounts'])
-    expect(links.map((a) => a.text())).toEqual(['Board', 'Calendar', 'Accounts'])
+    expect(links.map((a) => a.attributes('href'))).toEqual(['/board', '/calendar', '/calendars', '/accounts'])
+    expect(links.map((a) => a.text())).toEqual(['Board', 'Calendar', 'Manage calendars', 'Accounts'])
+  })
+
+  it('the theme choice applies at once and is remembered', async () => {
+    const { w } = await setup('ann')
+    const select = w.get('[data-testid="theme"]')
+    expect((select.element as HTMLSelectElement).value).toBe('system')
+    await select.setValue('dark')
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    expect(localStorage.getItem('theme')).toBe('dark')
+    await select.setValue('system')
+    expect(document.documentElement.dataset.theme).toBeUndefined()
   })
 
   it('Sign out calls auth.logout and routes to /login', async () => {

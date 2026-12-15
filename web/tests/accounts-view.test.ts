@@ -25,8 +25,8 @@ import { useCalendarStore } from '../src/stores/calendar'
 
 const m = vi.mocked(api)
 const accounts = [
-  { id: 'a1', email: 'ann@x.com', color: '#ff0000', needsReconnect: false },
-  { id: 'a2', email: 'bob@x.com', color: '#00ff00', needsReconnect: true },
+  { id: 'a1', email: 'ann@x.com', name: 'Ann Lee', color: '#ff0000', needsReconnect: false },
+  { id: 'a2', email: 'bob@x.com', name: 'Bob Ray', color: '#00ff00', needsReconnect: true },
 ]
 
 async function mountView() {
@@ -60,6 +60,18 @@ describe('AccountsView', () => {
     const w = await mountView()
     expect(w.find('a').exists()).toBe(false)
     expect(w.get('h1').text()).toBe('Accounts')
+  })
+
+  it('shows the name with the email, and offers Reconnect for an account without a stored name', async () => {
+    const w = await mountView()
+    expect(w.findAll('[data-test="account-row"]')[0].text()).toContain('Ann Lee')
+    expect(w.findAll('[data-test="account-row"]')[0].text()).toContain('ann@x.com')
+    expect(w.findAll('[data-test="account-row"]')[0].find('[data-test="reconnect"]').exists()).toBe(false)
+    m.listAccounts.mockResolvedValue([{ id: 'a1', email: 'ann@x.com', name: 'ann', nameMissing: true, color: '#ff0000' }])
+    const w2 = mount(AccountsView)
+    await flushPromises()
+    expect(w2.text()).toContain('Reconnect to get the name')
+    expect(w2.find('[data-test="reconnect"]').exists()).toBe(true)
   })
 
   it('delete does nothing when confirm is declined', async () => {

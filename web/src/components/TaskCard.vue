@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import type { BoardCard } from '../api'
+import { readableText } from '../colors'
 import { formatDue } from '../dates'
 
-const props = defineProps<{ card: BoardCard }>()
+const props = defineProps<{ card: BoardCard; assignee: string }>()
 const emit = defineEmits<{ (e: 'drag-start', card: BoardCard): void; (e: 'drag-end'): void; (e: 'select', card: BoardCard): void }>()
 
 function onSelect() {
@@ -23,6 +24,7 @@ function onDragStart(ev: DragEvent) {
   <article
     data-testid="task-card"
     class="task-card"
+    :style="{ borderLeftColor: card.color }"
     :draggable="card.tracked ? 'true' : 'false'"
     :tabindex="card.tracked ? 0 : undefined"
     :role="card.tracked ? 'button' : undefined"
@@ -32,8 +34,13 @@ function onDragStart(ev: DragEvent) {
     @dragend="emit('drag-end')"
   >
     <div class="title">{{ card.title }}</div>
+    <p v-if="card.description" class="description">{{ card.description }}</p>
     <div class="meta">
-      <span class="account-dot" data-testid="account-dot" :style="{ backgroundColor: card.color }" />
+      <span
+        class="assignee"
+        data-testid="assignee"
+        :style="{ backgroundColor: card.color, color: readableText(card.color) }"
+      >{{ assignee }}</span>
       <span v-if="card.due" class="due">{{ formatDue(card.due) }}</span>
       <small v-if="!card.tracked" class="not-editable">not editable</small>
     </div>

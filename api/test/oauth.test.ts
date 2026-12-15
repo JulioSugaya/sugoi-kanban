@@ -14,6 +14,7 @@ import { randomBytes } from "node:crypto";
 import Fastify, { type FastifyInstance } from "fastify";
 import { openDatabase } from "../src/db/schema.js";
 import { createAccountRepo, type AccountRepo } from "../src/db/accounts.js";
+import { seal } from "../src/crypto.js";
 import {
   buildAuthUrl,
   handleCallback,
@@ -22,6 +23,7 @@ import {
   verifyState,
   registerOauthRoutes,
   decodeIdTokenEmail,
+  decodeIdTokenName,
   createGoogleExchange,
   STATE_MAX_AGE_MS,
   type OauthDeps,
@@ -32,12 +34,12 @@ const SECRET = "state-secret";
 const oauthCfg = { clientId: "cid", redirectUri: "http://localhost:3000/api/oauth/callback" };
 
 describe("buildAuthUrl", () => {
-  it("requests offline access, consent, and exactly the tasks/openid/email scopes", () => {
+  it("requests offline access, consent, and exactly the tasks/openid/email/profile scopes", () => {
     const u = new URL(buildAuthUrl(oauthCfg, "st"));
     expect(u.origin + u.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
     expect(u.searchParams.get("access_type")).toBe("offline");
     expect(u.searchParams.get("prompt")).toBe("consent");
-    expect(u.searchParams.get("scope")).toBe("https://www.googleapis.com/auth/tasks openid email");
+    expect(u.searchParams.get("scope")).toBe("https://www.googleapis.com/auth/tasks openid email profile");
     expect(u.searchParams.get("state")).toBe("st");
     expect(u.searchParams.get("client_id")).toBe("cid");
     expect(u.searchParams.get("redirect_uri")).toBe(oauthCfg.redirectUri);
@@ -173,6 +175,35 @@ describe("oauth flow", () => {
     });
   });
 
+  describe("account names and permissions", () => {
+    const named = (name: string) => `h.${Buffer.from(JSON.stringify({ name })).toString("base64url")}.s`;
+    const exchange = (over: object) => ({ ...deps, exchangeCode: async () => ({ refreshToken: "1//new", idToken: named("Ana Lima"), ...over }) });
+
+    it("stores the profile name when linking, or the start of the email without one", async () => {
+      await handleCallback({ code: "c" }, "u1", exchange({}));
+      expect((await repo.list("u1"))[0].name).toBe("Ana Lima");
+      emailForNext = "bob@example.com";
+      await handleCallback({ code: "c" }, "u1", deps);
+      expect((await repo.list("u1"))[1].name).toBe("bob");
+    });
+
+    it("relinking an account without a name keeps its id and stores the name and token", async () => {
+      await repo.add("u1", { id: "old", email: "a@example.com", color: "#123456", refreshToken: seal("1//old", key), needsReconnect: false });
+      expect(await handleCallback({ code: "c" }, "u1", exchange({}))).toEqual({ accountId: "old", email: "a@example.com" });
+      expect((await repo.list("u1")).map((a) => [a.id, a.name, a.color])).toEqual([["old", "Ana Lima", "#123456"]]);
+      expect(await repo.getRefreshToken("u1", "old")).toBe("1//new");
+    });
+
+    it("refuses a sign-in without the Google Tasks permission and changes nothing", async () => {
+      await repo.add("u1", { id: "old", email: "a@example.com", color: "#123456", refreshToken: seal("1//old", key), needsReconnect: false });
+      const without = exchange({ scope: "openid https://www.googleapis.com/auth/userinfo.profile" });
+      await expect(handleCallback({ code: "c" }, "u1", without)).rejects.toThrow(/Google Tasks/);
+      expect(await repo.getRefreshToken("u1", "old")).toBe("1//old");
+      await handleCallback({ code: "c" }, "u1", exchange({ scope: "openid https://www.googleapis.com/auth/tasks" }));
+      expect(await repo.getRefreshToken("u1", "old")).toBe("1//new");
+    });
+  });
+
   it("matches duplicate emails case-insensitively", async () => {
     await handleCallback({ code: "c" }, "u1", deps);
     emailForNext = "A@Example.com";
@@ -267,6 +298,16 @@ describe("oauth flow", () => {
       expect(res.json().error).toMatch(/already linked/i);
       expect(await repo.list("u1")).toHaveLength(1);
     });
+  });
+});
+
+describe("decodeIdTokenName", () => {
+  const tok = (claims: object) => `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.sig`;
+  it("returns the name claim, or undefined when there is none", () => {
+    expect(decodeIdTokenName(tok({ name: " Ana Lima " }))).toBe("Ana Lima");
+    expect(decodeIdTokenName(tok({ name: " " }))).toBeUndefined();
+    expect(decodeIdTokenName(tok({}))).toBeUndefined();
+    expect(decodeIdTokenName("nodots")).toBeUndefined();
   });
 });
 

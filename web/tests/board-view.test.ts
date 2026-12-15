@@ -23,20 +23,20 @@ import { formatDue } from '../src/dates'
 
 const m = vi.mocked(api)
 const accounts = [
-  { id: 'a1', email: 'ann@x.com', color: '#ff0000' },
-  { id: 'a2', email: 'bob@x.com', color: '#00ff00' },
+  { id: 'a1', email: 'ann@x.com', name: 'Ann Lee', color: '#ff0000' },
+  { id: 'a2', email: 'bob@x.com', name: 'Bob Ray', color: '#00ff00' },
 ]
 const cards = [
-  { id: 'L1', accountId: 'a1', title: 'Mapped one', due: '2026-12-20', column: 'todo', color: '#ff0000', tracked: true },
+  { id: 'L1', accountId: 'a1', title: 'Mapped one', description: 'Two litres', due: '2026-12-20', column: 'todo', color: '#ff0000', tracked: true },
   { id: 'L1', accountId: 'a2', title: 'Mapped one', column: 'todo', color: '#00ff00', tracked: true },
   { id: 'g-9', accountId: 'a1', title: 'Untracked one', column: 'doing', color: '#ff0000' },
 ]
 
 async function mountView(opts: { names?: string[]; results?: any[] } = {}) {
   m.listAccounts.mockResolvedValue(structuredClone(accounts))
-  m.listCalendars.mockResolvedValue(opts.names ?? ['Home', 'Work'])
+  m.listCalendars.mockResolvedValue((opts.names ?? ['Home', 'Work']).map((name) => ({ name, color: '#123456' })))
   m.getBoard.mockResolvedValue({ cards: structuredClone(cards) as any, results: opts.results ?? [] })
-  const w = mount(BoardView)
+  const w = mount(BoardView, { global: { stubs: { RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } } } })
   await flushPromises()
   return w
 }
@@ -64,14 +64,18 @@ describe('BoardView', () => {
     expect(w.findAll('[data-testid="column-count"]').map((c) => c.text())).toEqual(['2', '1', '0', '0'])
   })
 
-  it('marks each card with its account color and keys copies separately', async () => {
+  it('marks each card with its assignee and their color, and keys copies separately', async () => {
     const w = await mountView()
     const mapped = w.findAll('[data-testid="task-card"]').filter((c) => c.text().includes('Mapped one'))
     expect(mapped).toHaveLength(2)
     const dotColor = (c: (typeof mapped)[number]) =>
-      (c.get('[data-testid="account-dot"]').element as HTMLElement).style.backgroundColor
+      (c.get('[data-testid="assignee"]').element as HTMLElement).style.backgroundColor
     expect(dotColor(mapped[0])).toBe(colorOf('#ff0000'))
     expect(dotColor(mapped[1])).toBe(colorOf('#00ff00'))
+    expect(mapped.map((c) => c.get('[data-testid="assignee"]').text())).toEqual(['Ann Lee', 'Bob Ray'])
+    expect((mapped[0].element as HTMLElement).style.borderLeftColor).toBe(dotColor(mapped[0]))
+    expect(mapped[0].text()).toContain('Two litres')
+    expect(mapped[1].find('.description').exists()).toBe(false)
     expect(mapped[0].text()).toContain(formatDue('2026-12-20'))
   })
 
@@ -122,6 +126,11 @@ describe('BoardView', () => {
     expect(footer).not.toContain('boom')
   })
 
+  it('shows the calendar color beside its name', async () => {
+    const w = await mountView()
+    expect((w.get('[data-testid="calendar-dot"]').element as HTMLElement).style.backgroundColor).toBe(colorOf('#123456'))
+  })
+
   it('selecting a calendar loads that board', async () => {
     const w = await mountView()
     await w.get('select[data-testid="calendar-select"]').setValue('Work')
@@ -130,7 +139,7 @@ describe('BoardView', () => {
 
   it('shows "Create a calendar first" and no form when there are no calendars', async () => {
     const w = await mountView({ names: [] })
-    expect(w.text()).toContain('Create a calendar first')
+    expect(w.get('a[href="/calendars"]').text()).toContain('Create a calendar first')
     expect(w.find('form').exists()).toBe(false)
     expect(w.find('[data-testid="new-task"]').exists()).toBe(false)
     expect(m.getBoard).not.toHaveBeenCalled()
@@ -147,10 +156,31 @@ describe('BoardView', () => {
     await w.get('input[data-testid="new-title"]').setValue('  Buy milk ')
     await w.get('input[data-testid="new-due"]').setValue('2026-12-25')
     await w.get('select[data-testid="new-column"]').setValue('doing')
+    await w.get('[data-testid="new-description"]').setValue('2 litres')
+    const assignee = w.get('select[data-testid="new-assignee"]')
+    expect(assignee.findAll('option').map((o) => o.text())).toEqual(['Ann Lee', 'Bob Ray'])
+    expect((assignee.element as HTMLSelectElement).value).toBe('a1')
+    await assignee.setValue('a2')
     await w.get('form').trigger('submit')
-    expect(spy).toHaveBeenCalledWith({ title: 'Buy milk', due: '2026-12-25', column: 'doing' })
+    expect(spy).toHaveBeenCalledWith({
+      title: 'Buy milk',
+      description: '2 litres',
+      due: '2026-12-25',
+      column: 'doing',
+      assignee: 'a2',
+    })
     await flushPromises()
     expect(w.find('form').exists()).toBe(false)
+  })
+
+  it('ignores a second submit while the first is being saved', async () => {
+    const w = await mountView()
+    const spy = vi.spyOn(useBoardStore(), 'create').mockReturnValue(new Promise(() => undefined))
+    await w.get('[data-testid="new-task"]').trigger('click')
+    await w.get('[data-testid="new-title"]').setValue('Buy milk')
+    await w.get('form').trigger('submit')
+    await w.get('form').trigger('submit')
+    expect(spy).toHaveBeenCalledTimes(1)
   })
 
   it('keeps the new task form open, with its text and the error, when the request fails', async () => {
@@ -201,6 +231,8 @@ describe('BoardView', () => {
       expect((w.get('[data-testid="edit-title"]').element as HTMLInputElement).value).toBe('Mapped one')
       expect((w.get('[data-testid="edit-due"]').element as HTMLInputElement).value).toBe('2026-12-20')
       expect((w.get('[data-testid="edit-column"]').element as HTMLSelectElement).value).toBe('todo')
+      expect((w.get('[data-testid="edit-description"]').element as HTMLTextAreaElement).value).toBe('Two litres')
+      expect((w.get('[data-testid="edit-assignee"]').element as HTMLSelectElement).value).toBe('a1')
     })
 
     it('submitting the edit calls updateTask with the local id and reloads the board', async () => {
@@ -210,10 +242,18 @@ describe('BoardView', () => {
       await w.get('[data-testid="edit-title"]').setValue('  Renamed ')
       await w.get('[data-testid="edit-due"]').setValue('2026-12-31')
       await w.get('[data-testid="edit-column"]').setValue('done')
+      await w.get('[data-testid="edit-description"]').setValue('')
+      await w.get('[data-testid="edit-assignee"]').setValue('a2')
       m.getBoard.mockClear()
       await w.get('[data-testid="edit-form"]').trigger('submit')
       await flushPromises()
-      expect(m.updateTask).toHaveBeenCalledWith('L1', { title: 'Renamed', due: '2026-12-31', column: 'done' })
+      expect(m.updateTask).toHaveBeenCalledWith('L1', {
+        title: 'Renamed',
+        description: '',
+        due: '2026-12-31',
+        column: 'done',
+        assignee: 'a2',
+      })
       expect(m.getBoard).toHaveBeenCalledWith('Home')
       expect(w.find('[data-testid="edit-form"]').exists()).toBe(false)
     })
@@ -228,6 +268,17 @@ describe('BoardView', () => {
       expect(w.text()).not.toContain('SECRET')
       expect(w.get('dialog').text()).toContain('That change could not be saved.')
       expect(w.find('[data-testid="edit-form"]').exists()).toBe(true)
+    })
+
+    it('keeps the panel open when the new assignee rejects the task', async () => {
+      m.updateTask.mockResolvedValue({ results: [{ accountId: 'a2', ok: false, error: 'boom' }] })
+      const w = await mountView()
+      await cardWith(w, 'Mapped one').trigger('click')
+      await w.get('[data-testid="edit-assignee"]').setValue('a2')
+      await w.get('[data-testid="edit-form"]').trigger('submit')
+      await flushPromises()
+      expect(w.get('dialog').text()).toContain('Account bob@x.com could not be updated.')
+      expect((w.get('[data-testid="edit-assignee"]').element as HTMLSelectElement).value).toBe('a2')
     })
 
     it('Delete asks for confirmation, then calls deleteTask and reloads', async () => {

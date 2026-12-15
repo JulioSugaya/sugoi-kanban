@@ -9,6 +9,7 @@ export interface BoardCard {
   id: string;
   accountId: string;
   title: string;
+  description?: string;
   due?: string;
   column: ColumnId;
   color: string;
@@ -82,6 +83,7 @@ async function fetchAccountCards(
           id: mapped ? mapped.localId : t.id,
           accountId: a.id,
           title: t.title ?? "",
+          ...(t.notes ? { description: t.notes } : {}),
           ...(t.due ? { due: t.due } : {}),
           column,
           color: a.color,

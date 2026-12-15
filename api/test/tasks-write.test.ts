@@ -84,7 +84,7 @@ beforeEach(async () => {
   });
 });
 
-const create = (body: unknown) => app.inject({ method: "POST", url: "/api/tasks", payload: body as object });
+const create = (body: unknown) => app.inject({ method: "POST", url: "/api/tasks", payload: { assignee: "a1", ...(body as object) } });
 const seed = () => {
   map().put("u1", { localId: "t1", calendar: "Home", column: "todo", googleIds: { a1: "g1", a2: "g2" } });
 };
@@ -114,25 +114,23 @@ describe("POST /api/tasks", () => {
     expect(insert).not.toHaveBeenCalled();
   });
 
-  it("inserts once per account and records the task map", async () => {
-    const res = await create({ calendar: "Home", title: " Buy milk ", due: "2026-12-20T00:00:00.000Z", column: "doing" });
+  it("creates the task only in the assignee's account and records it", async () => {
+    const res = await create({
+      calendar: "Home", title: " Buy milk ", description: " 2 litres\nsemi-skimmed ", due: "2026-12-20T00:00:00.000Z", column: "doing", assignee: "a2",
+    });
     expect(res.statusCode).toBe(200);
     const body = res.json();
-    expect(body.results).toEqual([
-      { accountId: "a1", ok: true },
-      { accountId: "a2", ok: true },
-    ]);
-    expect(insert).toHaveBeenCalledTimes(2);
-    expect(insert).toHaveBeenCalledWith("a1", {
-      tasklist: "L1",
-      requestBody: { title: "Buy milk", due: "2026-12-20T00:00:00.000Z", status: "needsAction" },
+    expect(body.results).toEqual([{ accountId: "a2", ok: true }]);
+    expect(insert).toHaveBeenCalledTimes(1);
+    expect(insert).toHaveBeenCalledWith("a2", {
+      tasklist: "L2",
+      requestBody: { title: "Buy milk", notes: "2 litres\nsemi-skimmed", due: "2026-12-20T00:00:00.000Z", status: "needsAction" },
     });
-    expect(insert).toHaveBeenCalledWith("a2", expect.objectContaining({ tasklist: "L2" }));
     expect(map().get("u1", body.localId)).toEqual({
       localId: body.localId,
       calendar: "Home",
       column: "doing",
-      googleIds: { a1: "g-a1", a2: "g-a2" },
+      googleIds: { a2: "g-a2" },
     });
   });
 
@@ -146,46 +144,118 @@ describe("POST /api/tasks", () => {
       { calendar: "Home", title: "  ", column: "todo" },
       { calendar: "Home", title: "x", column: "nope" },
       { calendar: "Nope", title: "x", column: "todo" },
+      { calendar: "Home", title: "x", column: "todo", assignee: undefined },
+      { calendar: "Home", title: "x", column: "todo", assignee: "someone-else" },
+      { calendar: "Home", title: "x", column: "todo", description: 5 },
+      { calendar: "Home", title: "x", column: "todo", description: "d".repeat(8193) },
     ]) {
       expect((await create(b)).statusCode).toBe(400);
     }
     expect(makeClients).not.toHaveBeenCalled();
   });
 
-  it("reports invalid_grant as needs reconnect while others succeed", async () => {
+  it("reports invalid_grant as needs reconnect and records nothing", async () => {
     behaviors.a1 = { insert: async () => Promise.reject(new InvalidGrantError()) };
     const body = (await create({ calendar: "Home", title: "x", column: "todo" })).json();
-    expect(body.results).toEqual([
-      { accountId: "a1", ok: false, error: "needs reconnect" },
-      { accountId: "a2", ok: true },
-    ]);
+    expect(body.results).toEqual([{ accountId: "a1", ok: false, error: "needs reconnect" }]);
     expect((await repo.list("u1")).map((a) => a.needsReconnect)).toEqual([true, false]);
-    expect(map().get("u1", body.localId)?.googleIds).toEqual({ a2: "g-a2" });
+    expect(map().get("u1", body.localId)).toBeUndefined();
   });
 
   it("reports other failures generically, never the raw message", async () => {
     behaviors.a2 = { insert: async () => Promise.reject(new Error("quota exceeded for Secret Title ya29.TOKEN-abc")) };
-    const res = await create({ calendar: "Home", title: "Secret Title", column: "todo" });
-    expect(res.json().results[1]).toEqual({ accountId: "a2", ok: false, error: "Google request failed" });
+    const res = await create({ calendar: "Home", title: "Secret Title", column: "todo", assignee: "a2" });
+    expect(res.json().results).toEqual([{ accountId: "a2", ok: false, error: "Google request failed" }]);
     expect(res.body).not.toMatch(/Secret Title|ya29|TOKEN/);
     expect(logged).toEqual(["Error"]);
     expect((await repo.list("u1"))[1].needsReconnect).toBe(false);
   });
 
-  it("reports an account whose missing list cannot be created as that account's failure", async () => {
+  it("reports a missing list that cannot be created as a failure", async () => {
     db.prepare("UPDATE calendars SET list_ids_json = ? WHERE name = 'Home'").run(JSON.stringify({ a1: "L1" }));
     listFails = true;
-    const body = (await create({ calendar: "Home", title: "x", column: "todo" })).json();
-    expect(body.results[0]).toEqual({ accountId: "a1", ok: true });
-    expect(body.results[1]).toEqual({ accountId: "a2", ok: false, error: "Google request failed" });
-    expect(insert).toHaveBeenCalledTimes(1);
+    const body = (await create({ calendar: "Home", title: "x", column: "todo", assignee: "a2" })).json();
+    expect(body.results).toEqual([{ accountId: "a2", ok: false, error: "Google request failed" }]);
+    expect(insert).not.toHaveBeenCalled();
+  });
+});
+
+describe("changing the assignee", () => {
+  const full = { title: "Buy milk", description: "2 litres", due: "2026-12-20" };
+  const send = (payload: object) => app.inject({ method: "PATCH", url: "/api/tasks/t1", payload });
+  const own = () => map().put("u1", { localId: "t1", calendar: "Home", column: "doing", googleIds: { a1: "g1" } });
+
+  it("creates the task in the new account, then deletes it from the old one", async () => {
+    own();
+    const res = await send({ ...full, column: "done", assignee: "a2" });
+    expect(res.json().results).toEqual([
+      { accountId: "a2", ok: true },
+      { accountId: "a1", ok: true },
+    ]);
+    expect(insert.mock.calls).toEqual([
+      ["a2", { tasklist: "L2", requestBody: { title: "Buy milk", notes: "2 litres", due: "2026-12-20T00:00:00.000Z", status: "completed" } }],
+    ]);
+    expect(del.mock.calls).toEqual([["a1", { tasklist: "L1", task: "g1" }]]);
+    expect(insert.mock.invocationCallOrder[0]).toBeLessThan(del.mock.invocationCallOrder[0]);
+    expect(map().get("u1", "t1")).toEqual({ localId: "t1", calendar: "Home", column: "done", googleIds: { a2: "g-a2" } });
   });
 
-  it("does not record a task when every account fails", async () => {
-    behaviors.a1 = { insert: async () => Promise.reject(new Error("boom")) };
+  it("keeps the column when the patch has none", async () => {
+    own();
+    await send({ ...full, due: null, assignee: "a2" });
+    expect(insert.mock.calls[0][1].requestBody).toEqual({ title: "Buy milk", notes: "2 litres", status: "needsAction" });
+    expect(map().get("u1", "t1")?.column).toBe("doing");
+  });
+
+  it("leaves the task alone when the new account rejects it", async () => {
+    own();
     behaviors.a2 = { insert: async () => Promise.reject(new Error("boom")) };
-    const body = (await create({ calendar: "Home", title: "x", column: "todo" })).json();
-    expect(map().get("u1", body.localId)).toBeUndefined();
+    const res = await send({ ...full, column: "done", assignee: "a2" });
+    expect(res.json().results).toEqual([{ accountId: "a2", ok: false, error: "Google request failed" }]);
+    expect(del).not.toHaveBeenCalled();
+    expect(map().get("u1", "t1")).toEqual({ localId: "t1", calendar: "Home", column: "doing", googleIds: { a1: "g1" } });
+  });
+
+  it("keeps both ids when the old copy cannot be deleted, and saving again retries without a second insert", async () => {
+    own();
+    behaviors.a1 = { delete: async () => Promise.reject(new Error("boom")) };
+    const body = (await send({ ...full, assignee: "a2" })).json();
+    expect(body.results).toEqual([
+      { accountId: "a2", ok: true },
+      { accountId: "a1", ok: false, error: "Google request failed" },
+    ]);
+    expect(map().get("u1", "t1")?.googleIds).toEqual({ a1: "g1", a2: "g-a2" });
+    behaviors = {};
+    await send({ ...full, assignee: "a2" });
+    expect(insert).toHaveBeenCalledTimes(1);
+    expect(map().get("u1", "t1")?.googleIds).toEqual({ a2: "g-a2" });
+  });
+
+  it("saving an older task that has copies keeps only the assignee's", async () => {
+    seed();
+    await send({ ...full, assignee: "a1" });
+    expect(insert).not.toHaveBeenCalled();
+    expect(patch.mock.calls.map((c) => c[0])).toEqual(["a1"]);
+    expect(del.mock.calls.map((c) => c[0])).toEqual(["a2"]);
+    expect(map().get("u1", "t1")?.googleIds).toEqual({ a1: "g1" });
+  });
+
+  it("is a plain update when the assignee stays the same", async () => {
+    own();
+    const res = await send({ ...full, assignee: "a1" });
+    expect(res.json().results).toEqual([{ accountId: "a1", ok: true }]);
+    expect(patch).toHaveBeenCalledWith("a1", {
+      tasklist: "L1", task: "g1", requestBody: { title: "Buy milk", notes: "2 litres", due: "2026-12-20T00:00:00.000Z" },
+    });
+    expect(insert).not.toHaveBeenCalled();
+    expect(del).not.toHaveBeenCalled();
+  });
+
+  it("rejects an unknown assignee, and a move without the whole task, before any Google call", async () => {
+    own();
+    expect((await send({ ...full, assignee: "nope" })).statusCode).toBe(400);
+    expect((await send({ assignee: "a2" })).statusCode).toBe(400);
+    expect(makeClients).not.toHaveBeenCalled();
   });
 });
 
@@ -244,11 +314,15 @@ describe("PATCH /api/tasks/:localId", () => {
     expect((await repo.list("u1"))[1].needsReconnect).toBe(true);
   });
 
-  it("reports an account without a mapped google id as a failure", async () => {
+  it("touches only the account the task lives in", async () => {
     map().put("u1", { localId: "t1", calendar: "Home", column: "todo", googleIds: { a1: "g1" } });
-    const body = (await send({ title: "x" })).json();
-    expect(body.results[0].ok).toBe(true);
-    expect(body.results[1].ok).toBe(false);
+    expect((await send({ title: "x" })).json().results).toEqual([{ accountId: "a1", ok: true }]);
+  });
+
+  it("clears the description with an empty one", async () => {
+    seed();
+    await send({ description: " " });
+    expect(patch.mock.calls[0][1].requestBody).toEqual({ notes: "" });
   });
 
   it("reports an account whose missing list cannot be created as that account's failure", async () => {
@@ -315,21 +389,11 @@ describe("hardening", () => {
     expect(res.body).not.toMatch(/ya29/);
   });
 
-  it("update: account with neither a mapped id nor a list id fails as not present", async () => {
+  it("delete: touches only the account the task lives in", async () => {
     map().put("u1", { localId: "t1", calendar: "Home", column: "todo", googleIds: { a1: "g1" } });
-    db.prepare("UPDATE calendars SET list_ids_json = ? WHERE name = 'Home'").run(JSON.stringify({ a1: "L1" }));
-    const body = (await app.inject({ method: "PATCH", url: "/api/tasks/t1", payload: { title: "x" } })).json();
-    expect(body.results[1]).toEqual({ accountId: "a2", ok: false, error: "task not present in this account" });
-  });
-
-  it("delete: account with neither a mapped id nor a list id fails as not present", async () => {
-    map().put("u1", { localId: "t1", calendar: "Home", column: "todo", googleIds: { a1: "g1" } });
-    db.prepare("UPDATE calendars SET list_ids_json = ? WHERE name = 'Home'").run(JSON.stringify({ a1: "L1" }));
     const body = (await app.inject({ method: "DELETE", url: "/api/tasks/t1" })).json();
-    expect(body.results).toEqual([
-      { accountId: "a1", ok: true },
-      { accountId: "a2", ok: false, error: "task not present in this account" },
-    ]);
+    expect(body.results).toEqual([{ accountId: "a1", ok: true }]);
+    expect(map().get("u1", "t1")).toBeUndefined();
   });
 
   it("delete: Google 404 counts as ok and drops that id; other failures keep theirs", async () => {
@@ -435,11 +499,8 @@ describe("missing list id is repaired on demand (F1)", () => {
 
   it("create: makes the list, records it, then writes the task", async () => {
     dropA2();
-    const res = await create({ calendar: "Home", title: "x", column: "todo" });
-    expect(res.json().results).toEqual([
-      { accountId: "a1", ok: true },
-      { accountId: "a2", ok: true },
-    ]);
+    const res = await create({ calendar: "Home", title: "x", column: "todo", assignee: "a2" });
+    expect(res.json().results).toEqual([{ accountId: "a2", ok: true }]);
     expect(listInsert).toHaveBeenCalledTimes(1);
     expect(listInsert).toHaveBeenCalledWith("a2", { requestBody: { title: "Home" } });
     expect(insert).toHaveBeenCalledWith("a2", expect.objectContaining({ tasklist: "new-list-a2" }));

@@ -1,5 +1,8 @@
 import type { AccountRepo } from "../db/accounts.js";
 import type { Db } from "../db/schema.js";
+import { COLOR_RE, InvalidColorError } from "../accounts/api.js";
+import { createTaskMapRepo } from "../tasks/taskMap.js";
+import { fanOut, isNotFound } from "../google/fanOut.js";
 import { createGoogleClients, InvalidGrantError, withGoogle, type GoogleClients } from "../google/client.js";
 
 // Mirrors AccountResult in shared/types.ts (api/tsconfig rootDir is src/, so shared/ is not imported here).
@@ -19,6 +22,13 @@ export interface CalendarDeps {
 }
 
 const GENERIC_FAILURE = "Google request failed";
+export const DEFAULT_CALENDAR_COLOR = "#0b66d8";
+
+// Mirrors CalendarSummary in shared/types.ts (api/tsconfig rootDir is src/, so shared/ is not imported here).
+export interface CalendarSummary {
+  name: string;
+  color: string;
+}
 
 export class CalendarNameError extends Error {
   constructor(message: string) {
@@ -27,12 +37,33 @@ export class CalendarNameError extends Error {
   }
 }
 
+export class CalendarNotFoundError extends Error {
+  constructor() {
+    super("Calendar not found");
+    this.name = "CalendarNotFoundError";
+  }
+}
+
 /** Production helper: makeClients bound to OAuth client credentials. */
 export function googleClientFactory(oauth: { clientId: string; clientSecret: string }): CalendarDeps["makeClients"] {
   return (rt) => createGoogleClients(rt, oauth);
 }
 
-/** Names of the user's app calendars (the dropdown source). */
+/** The user's app calendars with their colors, sorted by name. */
+export async function listCalendars(uid: string, deps: Pick<CalendarDeps, "db">): Promise<CalendarSummary[]> {
+  const rows = deps.db.prepare("SELECT name, color FROM calendars WHERE user_id = ? ORDER BY name").all(uid) as {
+    name: string;
+    color: string | null;
+  }[];
+  return rows.map((r) => ({ name: r.name, color: r.color ?? DEFAULT_CALENDAR_COLOR }));
+}
+
+function requireColor(color: unknown): string {
+  if (typeof color !== "string" || !COLOR_RE.test(color)) throw new InvalidColorError();
+  return color;
+}
+
+/** Names of the user's app calendars. */
 export async function listAppCalendars(uid: string, deps: Pick<CalendarDeps, "db">): Promise<string[]> {
   return (deps.db.prepare("SELECT name FROM calendars WHERE user_id = ? ORDER BY name").all(uid) as { name: string }[]).map(
     (r) => r.name,
@@ -50,7 +81,9 @@ export async function createAppCalendar(
   uid: string,
   rawName: unknown,
   deps: CalendarDeps,
+  rawColor?: unknown,
 ): Promise<{ name: string; results: AccountResult[] }> {
+  const color = rawColor === undefined ? null : requireColor(rawColor);
   const name = typeof rawName === "string" ? rawName.trim() : "";
   if (!name) throw new CalendarNameError("Calendar name is required");
   const lower = name.toLowerCase();
@@ -86,8 +119,8 @@ export async function createAppCalendar(
     // With no successful account there is nothing to attach the calendar to; do not list it.
     if (Object.keys(listIds).length > 0) {
       deps.db
-        .prepare("INSERT INTO calendars (user_id, name, list_ids_json) VALUES (?, ?, ?)")
-        .run(uid, name, JSON.stringify(listIds));
+        .prepare("INSERT INTO calendars (user_id, name, list_ids_json, color) VALUES (?, ?, ?, ?)")
+        .run(uid, name, JSON.stringify(listIds), color);
     }
     return { name, results };
   } finally {
@@ -100,6 +133,106 @@ function readListIds(db: Db, uid: string, calendar: string): Record<string, stri
     | { list_ids_json: string }
     | undefined;
   return r ? (JSON.parse(r.list_ids_json) as Record<string, string>) : undefined;
+}
+
+export async function setCalendarColor(uid: string, calendar: string, color: unknown, deps: Pick<CalendarDeps, "db">): Promise<void> {
+  const r = deps.db.prepare("UPDATE calendars SET color = ? WHERE user_id = ? AND name = ?").run(requireColor(color), uid, calendar);
+  if (r.changes === 0) throw new CalendarNotFoundError();
+}
+
+/**
+ * Renames the calendar's list in every account that has one. The app takes the new name as soon as one account
+ * did (it finds lists by id, not title); renaming to the current name is allowed, to retry the others.
+ */
+export async function renameCalendar(
+  uid: string,
+  calendar: string,
+  rawName: unknown,
+  deps: CalendarDeps,
+): Promise<{ results: AccountResult[] }> {
+  const listIds = readListIds(deps.db, uid, calendar);
+  if (!listIds) throw new CalendarNotFoundError();
+  const name = typeof rawName === "string" ? rawName.trim() : "";
+  if (!name) throw new CalendarNameError("Calendar name is required");
+  const lower = name.toLowerCase();
+  const others = (await listAppCalendars(uid, deps)).filter((n) => n !== calendar);
+  const lockKey = `${uid}\u0000${lower}`;
+  if (others.some((n) => n.toLowerCase() === lower) || inFlight.has(lockKey)) {
+    throw new CalendarNameError(`A calendar named "${name}" already exists`);
+  }
+  inFlight.add(lockKey);
+  try {
+    const accounts = (await deps.repo.list(uid)).filter((a) => listIds[a.id]);
+    const { results, values } = await fanOut(uid, accounts, deps, async (a, c) => {
+      try {
+        await c.tasks.tasklists.patch({ tasklist: listIds[a.id], requestBody: { title: name } });
+        return "renamed";
+      } catch (err) {
+        if (isNotFound(err)) return "gone";
+        throw err;
+      }
+    });
+    if (results.length > 0 && !results.some((r) => r.ok)) return { results };
+    const { db } = deps;
+    db.transaction(() => {
+      // A list that is gone from Google is forgotten, so the next write to that account creates it again.
+      const kept = Object.entries(readListIds(db, uid, calendar) ?? {}).filter(([id]) => values[id] !== "gone");
+      db.prepare("UPDATE calendars SET name = ?, list_ids_json = ? WHERE user_id = ? AND name = ?").run(
+        name,
+        JSON.stringify(Object.fromEntries(kept)),
+        uid,
+        calendar,
+      );
+      db.prepare("UPDATE task_map SET calendar = ? WHERE user_id = ? AND calendar = ?").run(name, uid, calendar);
+    })();
+    return { results };
+  } finally {
+    inFlight.delete(lockKey);
+  }
+}
+
+/**
+ * Permanently deletes the calendar's list, with every task in it, from each account that has one. Only list ids
+ * the app recorded are touched. While an account fails, the calendar stays with that account's list and tasks,
+ * so deleting again retries.
+ */
+export async function deleteCalendar(uid: string, calendar: string, deps: CalendarDeps): Promise<{ results: AccountResult[] }> {
+  const listIds = readListIds(deps.db, uid, calendar);
+  if (!listIds) throw new CalendarNotFoundError();
+  const accounts = (await deps.repo.list(uid)).filter((a) => listIds[a.id]);
+  const { results } = await fanOut(uid, accounts, deps, async (a, c) => {
+    try {
+      await c.tasks.tasklists.delete({ tasklist: listIds[a.id] });
+    } catch (err) {
+      if (!isNotFound(err)) throw err; // 404: already gone, counts as deleted
+    }
+  });
+  const { db } = deps;
+  const failed = new Set(results.filter((r) => !r.ok).map((r) => r.accountId));
+  const onlyFailed = (byAccount: Record<string, string>) =>
+    Object.fromEntries(Object.entries(byAccount).filter(([id]) => failed.has(id)));
+  db.transaction(() => {
+    const map = createTaskMapRepo(db);
+    const rows = db.prepare("SELECT local_id FROM task_map WHERE user_id = ? AND calendar = ?").all(uid, calendar) as {
+      local_id: string;
+    }[];
+    for (const { local_id } of rows) {
+      map.mutate(uid, local_id, (e) => {
+        const googleIds = onlyFailed(e.googleIds);
+        return Object.keys(googleIds).length === 0 ? null : { ...e, googleIds };
+      });
+    }
+    if (failed.size === 0) {
+      db.prepare("DELETE FROM calendars WHERE user_id = ? AND name = ?").run(uid, calendar);
+    } else {
+      db.prepare("UPDATE calendars SET list_ids_json = ? WHERE user_id = ? AND name = ?").run(
+        JSON.stringify(onlyFailed(listIds)),
+        uid,
+        calendar,
+      );
+    }
+  })();
+  return { results };
 }
 
 // Creations in progress, so two concurrent writes do not both create a list for the same account and calendar.

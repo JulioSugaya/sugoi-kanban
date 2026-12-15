@@ -1,20 +1,27 @@
 /*
- * Design tokens for Sugoi Kanban: a light, colorful look in the spirit of monday.com's Kanban view.
- * The values are our own choices, not copied from monday.com. Status colors come in pairs: the text color
- * of each pair has at least 4.5:1 contrast on its background. Dark mode is intentionally omitted.
+ * Design tokens for Sugoi Kanban: a colorful look in the spirit of monday.com's Kanban view. The values are our
+ * own choices, not copied from monday.com.
+ *
+ * light-dark() picks its first value in the light theme and its second in the dark one. The theme follows the
+ * system unless <html data-theme> is set (see theme.ts). Text colors have at least 4.5:1 contrast on the
+ * surfaces they are used on, in both themes. Status colors come in pairs and are the same in both.
  */
 :root {
-  --color-bg: #f6f7fb;
-  --color-surface: #ffffff;
-  --color-column: #eceef6;
-  --color-hover: #e7edfb;
-  --color-text: #1f2137;
-  --color-text-muted: #5d6078;
+  color-scheme: light dark;
+
+  --color-bg: light-dark(#f6f7fb, #181b2b);
+  --color-surface: light-dark(#ffffff, #262a40);
+  --color-column: light-dark(#eceef6, #1f2336);
+  --color-hover: light-dark(#e7edfb, #343b5c);
+  --color-text: light-dark(#1f2137, #e8eaf6);
+  --color-text-muted: light-dark(#5d6078, #a9aec8);
+  --color-border: light-dark(#d3d6e4, #434963);
+  --color-danger: light-dark(#c22a43, #ff93a3);
+  /* Accent as a background, with white text; --color-accent-text is the accent as text or outline. */
   --color-accent: #0b66d8;
   --color-accent-hover: #0852b0;
   --color-accent-contrast: #ffffff;
-  --color-border: #d3d6e4;
-  --color-danger: #c22a43;
+  --color-accent-text: light-dark(#0852b0, #94bdff);
 
   --status-todo: #676a82;
   --status-todo-text: #ffffff;
@@ -37,8 +44,10 @@
   --font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-size: 14px;
 
-  --shadow-card: 0 1px 3px rgba(31, 33, 55, 0.14);
-  --shadow-raised: 0 4px 12px rgba(31, 33, 55, 0.18);
-  --shadow-dialog: 0 12px 40px rgba(31, 33, 55, 0.3);
+  --shadow-card: 0 1px 3px light-dark(rgba(31, 33, 55, 0.14), rgba(0, 0, 0, 0.4));
+  --shadow-raised: 0 4px 12px light-dark(rgba(31, 33, 55, 0.18), rgba(0, 0, 0, 0.5));
+  --shadow-dialog: 0 12px 40px light-dark(rgba(31, 33, 55, 0.3), rgba(0, 0, 0, 0.6));
   --sidebar-width: 208px;
 }
+:root[data-theme='light'] { color-scheme: light; }
+:root[data-theme='dark'] { color-scheme: dark; }

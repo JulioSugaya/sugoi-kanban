@@ -17,12 +17,14 @@ CREATE TABLE IF NOT EXISTS accounts (
   refresh_token_iv TEXT,
   refresh_token_tag TEXT,
   needs_reconnect INTEGER NOT NULL DEFAULT 0,
+  name TEXT,
   UNIQUE(user_id, email)
 );
 CREATE TABLE IF NOT EXISTS calendars (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
   list_ids_json TEXT NOT NULL,
+  color TEXT,
   PRIMARY KEY (user_id, name)
 );
 CREATE TABLE IF NOT EXISTS task_map (
@@ -35,9 +37,17 @@ CREATE TABLE IF NOT EXISTS task_map (
 );
 `;
 
+function addColumn(db: Db, table: string, column: string): void {
+  const columns = db.pragma(`table_info(${table})`) as { name: string }[];
+  if (!columns.some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`);
+}
+
 export function openDatabase(path: string): Db {
   const db = new Database(path);
   db.pragma("foreign_keys = ON");
   db.exec(SCHEMA);
+  // Columns added after the first version, for databases created before them.
+  addColumn(db, "accounts", "name");
+  addColumn(db, "calendars", "color");
   return db;
 }

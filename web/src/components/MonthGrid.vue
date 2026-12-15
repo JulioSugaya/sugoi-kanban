@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import type { BoardCard } from '../api'
 import { readableText } from '../colors'
 
-const props = defineProps<{ year: number; month: number; days: Record<string, BoardCard[]> }>()
+const props = defineProps<{ year: number; month: number; days: Record<string, BoardCard[]>; color: string }>()
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const MAX_CHIPS = 3
@@ -24,7 +24,13 @@ const cells = computed(() => {
 
 <template>
   <div class="month-grid" data-testid="month-grid">
-    <div v-for="w in WEEKDAYS" :key="w" class="weekday" data-testid="weekday">{{ w }}</div>
+    <div
+      v-for="w in WEEKDAYS"
+      :key="w"
+      class="weekday"
+      data-testid="weekday"
+      :style="{ backgroundColor: color, color: readableText(color) }"
+    >{{ w }}</div>
     <div
       v-for="c in cells"
       :key="c.key"
@@ -39,6 +45,7 @@ const cells = computed(() => {
             v-for="card in c.cards.slice(0, MAX_CHIPS)"
             :key="`${card.accountId}:${card.id}`"
             class="chip"
+            :class="{ done: card.column === 'done' }"
             data-testid="chip"
             :title="card.title"
             :style="{ backgroundColor: card.color, color: readableText(card.color) }"

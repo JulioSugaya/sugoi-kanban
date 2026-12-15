@@ -41,7 +41,7 @@ You need your own OAuth client; the Google client id and secret come from you, a
 6. Add this Authorized redirect URI exactly: `http://localhost:5173/api/oauth/callback`
 7. Keep the client id and secret at hand: you paste them into `api/.env` in the next section.
 
-The app requests only the Tasks scope plus `openid email`. While the consent screen is in Testing, Google is expected to expire refresh tokens after 7 days *(to verify)*; the app then marks the account "needs reconnect" and you reconnect it from the Accounts screen.
+The app requests only the Tasks scope plus `openid email profile` (the profile gives the account's name). On Google's permission screen, tick the Google Tasks box: linking is refused without it. While the consent screen is in Testing, Google is expected to expire refresh tokens after 7 days *(to verify)*; the app then marks the account "needs reconnect" and you reconnect it from the Accounts screen.
 
 ## 4. Configure the API
 
@@ -88,7 +88,7 @@ cd api && npm run dev
 cd web && npm run dev
 ```
 
-Open http://localhost:5173 and log in, then open Accounts and link each Google account. Vite proxies `/api` to the API, so always use port 5173 in the browser.
+Open http://localhost:5173 and log in, then open Accounts and link each Google account, and create a calendar under Manage calendars. Deleting a calendar there permanently deletes its list and tasks from every linked Google account. A task is created only in the account of its assignee. An account linked before names were stored shows "Reconnect to get the name"; reconnecting keeps its tasks. Vite proxies `/api` to the API, so always use port 5173 in the browser.
 
 The SQLite database is created at `api/data/sugoi.db` (git-ignored).
 

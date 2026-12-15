@@ -1,4 +1,4 @@
-const DARK = '#1f2137' // same as --color-text
+const DARK = '#1f2137' // same as --color-text in the light theme
 const LIGHT = '#ffffff'
 
 /** WCAG relative luminance of a #rrggbb color. */

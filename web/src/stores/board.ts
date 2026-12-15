@@ -3,7 +3,7 @@ import { defineStore } from 'pinia'
 import * as api from '../api'
 import type { AccountResult, BoardCard, ColumnId } from '../api'
 
-/** Card identity is accountId + id: a mapped task has one copy per account sharing the local id. */
+/** Card identity is accountId + id: older tasks can have copies in several accounts sharing the local id. */
 const key = (c: BoardCard) => `${c.accountId}\u0000${c.id}`
 
 export const useBoardStore = defineStore('board', () => {
@@ -46,7 +46,7 @@ export const useBoardStore = defineStore('board', () => {
     }
   }
 
-  async function create(input: { title: string; due?: string; column: ColumnId }): Promise<void> {
+  async function create(input: Omit<api.NewTaskInput, 'calendar'>): Promise<void> {
     const res = await api.createTask({ ...input, calendar: calendar.value })
     results.value = res.results
     await load(calendar.value)

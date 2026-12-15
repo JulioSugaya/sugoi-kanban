@@ -38,8 +38,8 @@ describe("listAccounts", () => {
   it("never includes refresh token material", async () => {
     const list = await listAccounts("u1", { repo, db });
     expect(list).toEqual([
-      { id: "a1", email: "one@x.com", color: "#4f46e5", needsReconnect: false },
-      { id: "a2", email: "two@x.com", color: "#4f46e5", needsReconnect: false },
+      { id: "a1", email: "one@x.com", name: "one", nameMissing: true, color: "#4f46e5", needsReconnect: false },
+      { id: "a2", email: "two@x.com", name: "two", nameMissing: true, color: "#4f46e5", needsReconnect: false },
     ]);
     expect(JSON.stringify(list)).not.toMatch(/refresh|ciphertext|iv"|tag/i);
   });

@@ -97,7 +97,7 @@ async function remove(id: string) {
     </header>
     <p v-if="loadError" class="error" role="alert">{{ loadError }}</p>
     <p v-if="pageError" class="error" role="alert">{{ pageError }}</p>
-    <ul class="accounts">
+    <ul class="item-list">
       <AccountRow
         v-for="a in store.accounts"
         :key="a.id"

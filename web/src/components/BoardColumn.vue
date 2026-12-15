@@ -2,7 +2,7 @@
 import type { BoardCard, ColumnId } from '../api'
 import TaskCard from './TaskCard.vue'
 
-defineProps<{ id: ColumnId; title: string; cards: BoardCard[] }>()
+defineProps<{ id: ColumnId; title: string; cards: BoardCard[]; names: Record<string, string> }>()
 const emit = defineEmits<{
   (e: 'drop-card', column: ColumnId): void
   (e: 'drag-start', card: BoardCard): void
@@ -21,6 +21,7 @@ const emit = defineEmits<{
       v-for="c in cards"
       :key="`${c.accountId}\u0000${c.id}`"
       :card="c"
+      :assignee="names[c.accountId] ?? ''"
       @drag-start="emit('drag-start', $event)"
       @drag-end="emit('drag-end')"
       @select="emit('select', $event)"

@@ -31,7 +31,7 @@ const COLOR = "#e11d48";
 /** In-memory stand-in for one Google account's Tasks service. */
 function fakeGoogleTasks(): GoogleClients {
   const lists = new Map<string, { id: string; title: string }>();
-  const tasks = new Map<string, { id: string; title?: string; status?: string; due?: string; list: string }>();
+  const tasks = new Map<string, { id: string; title?: string; notes?: string; status?: string; due?: string; list: string }>();
   const tasksApi = {
     tasklists: {
       insert: async ({ requestBody }: { requestBody: { title: string } }) => {
@@ -41,7 +41,7 @@ function fakeGoogleTasks(): GoogleClients {
       },
     },
     tasks: {
-      insert: async ({ tasklist, requestBody }: { tasklist: string; requestBody: { title: string; status?: string; due?: string } }) => {
+      insert: async ({ tasklist, requestBody }: { tasklist: string; requestBody: { title: string; notes?: string; status?: string; due?: string } }) => {
         const id = `task-${tasks.size + 1}`;
         tasks.set(id, { id, list: tasklist, ...requestBody });
         return { data: { id } };
@@ -124,10 +124,10 @@ describe("integration: login, link, calendar, task, board", () => {
     const cal = await app.inject({ method: "POST", url: "/api/calendars", headers, payload: { name: "Home" } });
     expect(cal.statusCode).toBe(200);
     expect(cal.json().results).toEqual([{ accountId, ok: true }]);
-    expect((await app.inject({ method: "GET", url: "/api/calendars", headers })).json()).toEqual(["Home"]);
+    expect((await app.inject({ method: "GET", url: "/api/calendars", headers })).json()).toEqual([{ name: "Home", color: "#0b66d8" }]);
 
     // Create a task, move it to done
-    const created = await app.inject({ method: "POST", url: "/api/tasks", headers, payload: { calendar: "Home", title: "Buy milk", column: "todo" } });
+    const created = await app.inject({ method: "POST", url: "/api/tasks", headers, payload: { calendar: "Home", title: "Buy milk", description: "2 litres", column: "todo", assignee: accountId } });
     expect(created.statusCode).toBe(200);
     const { localId } = created.json();
     const moved = await app.inject({ method: "PATCH", url: `/api/tasks/${localId}`, headers, payload: { column: "done" } });
@@ -139,7 +139,7 @@ describe("integration: login, link, calendar, task, board", () => {
     expect(board.statusCode).toBe(200);
     expect(board.json().results).toEqual([{ accountId, ok: true }]);
     expect(board.json().cards).toEqual([
-      { id: localId, accountId, title: "Buy milk", column: "done", color: COLOR, tracked: true },
+      { id: localId, accountId, title: "Buy milk", description: "2 litres", column: "done", color: COLOR, tracked: true },
     ]);
 
     // Google was only ever reached with the decrypted refresh token

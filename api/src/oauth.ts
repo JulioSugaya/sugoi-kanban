@@ -5,8 +5,9 @@ import type { AccountRepo } from "./db/accounts.js";
 import { DEFAULT_ACCOUNT_COLOR } from "./db/accounts.js";
 import { seal } from "./crypto.js";
 
-/** Ruling A: exactly these scopes, no calendar scope. */
-export const OAUTH_SCOPES = "https://www.googleapis.com/auth/tasks openid email";
+const TASKS_SCOPE = "https://www.googleapis.com/auth/tasks";
+/** Exactly these scopes, no calendar scope. `profile` gives the account's name. */
+export const OAUTH_SCOPES = `${TASKS_SCOPE} openid email profile`;
 
 export class AlreadyLinkedError extends Error {
   constructor(public readonly email: string) {
@@ -18,6 +19,8 @@ export class AlreadyLinkedError extends Error {
 export interface ExchangeResult {
   refreshToken?: string;
   idToken?: string;
+  /** Space-separated scopes the person actually granted. */
+  scope?: string;
 }
 
 export interface OauthDeps {
@@ -99,23 +102,29 @@ export async function handleCallback(
   deps: OauthDeps,
 ): Promise<{ accountId: string; email: string }> {
   const tokens = await deps.exchangeCode(params.code);
+  // Google lets people untick single permissions. Without this one the account is useless here.
+  if (tokens.scope !== undefined && !tokens.scope.split(" ").includes(TASKS_SCOPE)) {
+    throw new OauthUserError("Google Tasks access was not granted. Go back to Accounts, try again and tick the Google Tasks box");
+  }
   if (!tokens.idToken) throw new OauthUserError("Google did not return an id_token");
   if (!tokens.refreshToken) {
     throw new OauthUserError("Google did not return a refresh token; remove the app's access in your Google account and try again");
   }
   const email = deps.emailFromIdToken(tokens.idToken).trim().toLowerCase();
   if (!email) throw new Error("id_token has no email");
+  const name = decodeIdTokenName(tokens.idToken) ?? email.split("@")[0];
   const existing = await deps.repo.findByEmail(uid, email);
   if (existing) {
-    // Reconnect: only an account flagged needs_reconnect may have its token replaced.
-    if (!existing.needsReconnect) throw new AlreadyLinkedError(email);
-    await deps.repo.replaceToken(uid, existing.id, seal(tokens.refreshToken, deps.keyB64));
+    // Reconnect: only an account flagged needs_reconnect, or still without a name, may have its token replaced.
+    if (!existing.needsReconnect && existing.name) throw new AlreadyLinkedError(email);
+    await deps.repo.replaceToken(uid, existing.id, seal(tokens.refreshToken, deps.keyB64), name);
     return { accountId: existing.id, email };
   }
   const accountId = (deps.newId ?? randomUUID)();
   await deps.repo.add(uid, {
     id: accountId,
     email,
+    name,
     color: DEFAULT_ACCOUNT_COLOR,
     refreshToken: seal(tokens.refreshToken, deps.keyB64),
     needsReconnect: false,
@@ -139,7 +148,7 @@ export function createGoogleExchange(cfg: {
   return async (code) => {
     const client = new google.auth.OAuth2(cfg.clientId, cfg.clientSecret, cfg.redirectUri);
     const { tokens } = await client.getToken(code);
-    return { refreshToken: tokens.refresh_token ?? undefined, idToken: tokens.id_token ?? undefined };
+    return { refreshToken: tokens.refresh_token ?? undefined, idToken: tokens.id_token ?? undefined, scope: tokens.scope ?? undefined };
   };
 }
 
@@ -157,6 +166,16 @@ export function decodeIdTokenEmail(idToken: string): string {
   const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { email?: unknown };
   if (typeof claims.email !== "string") throw new Error("id_token has no email");
   return claims.email;
+}
+
+/** The profile name in an id_token, if it has one. Same trust rules as decodeIdTokenEmail. */
+export function decodeIdTokenName(idToken: string): string | undefined {
+  try {
+    const claims = JSON.parse(Buffer.from(idToken.split(".")[1] ?? "", "base64url").toString("utf8")) as { name?: unknown };
+    return (typeof claims.name === "string" && claims.name.trim()) || undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export function registerOauthRoutes(app: FastifyInstance, deps: OauthDeps): void {

@@ -4,6 +4,8 @@ import type { Db } from "../db/schema.js";
 export interface AccountSummary {
   id: string;
   email: string;
+  name: string;
+  nameMissing?: boolean;
   color: string;
   needsReconnect: boolean;
 }
@@ -28,13 +30,15 @@ export class InvalidColorError extends Error {
   }
 }
 
-const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+export const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 /** Lists accounts without any token material. */
 export async function listAccounts(uid: string, deps: AccountDeps): Promise<AccountSummary[]> {
   return (await deps.repo.list(uid)).map((a) => ({
     id: a.id,
     email: a.email,
+    name: a.name ?? a.email.split("@")[0],
+    ...(a.name ? {} : { nameMissing: true }),
     color: a.color,
     needsReconnect: a.needsReconnect,
   }));

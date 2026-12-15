@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useCalendarStore } from '../stores/calendar'
 import { useAccountsStore } from '../stores/accounts'
+import CalendarPicker from '../components/CalendarPicker.vue'
 import MonthGrid from '../components/MonthGrid.vue'
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
@@ -13,8 +14,6 @@ const now = new Date()
 const year = ref(now.getFullYear())
 const month = ref(now.getMonth() + 1)
 const loadError = ref(false)
-const createError = ref(false)
-const newName = ref('')
 
 const title = computed(() => `${MONTHS[month.value - 1]} ${year.value}`)
 
@@ -45,20 +44,6 @@ async function select(name: string) {
   await load()
 }
 
-async function create() {
-  const name = newName.value.trim()
-  if (!name) return
-  createError.value = false
-  try {
-    await calendar.create(name)
-    newName.value = ''
-  } catch {
-    createError.value = true
-    return
-  }
-  await load()
-}
-
 onMounted(async () => {
   await Promise.all([
     accounts.load().catch(() => undefined),
@@ -73,24 +58,7 @@ onMounted(async () => {
 <template>
   <main class="calendar-view">
     <header class="page-head">
-      <select
-        v-if="calendar.names.length"
-        data-testid="calendar-select"
-        class="title-select"
-        :value="calendar.selected"
-        aria-label="Calendar"
-        @change="select(($event.target as HTMLSelectElement).value)"
-      >
-        <option v-for="n in calendar.names" :key="n" :value="n">{{ n }}</option>
-      </select>
-      <p v-else>Create a calendar first</p>
-      <p v-if="!calendar.names.length" data-testid="empty-note">
-        Calendars are created with the form on this screen: enter a name and press Create.
-      </p>
-      <form @submit.prevent="create">
-        <input v-model="newName" data-testid="new-calendar" placeholder="Calendar name" aria-label="New calendar name" />
-        <button type="submit" data-testid="create-calendar">Create</button>
-      </form>
+      <CalendarPicker @select="select" />
     </header>
 
     <template v-if="calendar.names.length">
@@ -99,12 +67,11 @@ onMounted(async () => {
         <h2 data-testid="month-title">{{ title }}</h2>
         <button type="button" data-testid="next-month" aria-label="Next month" @click="step(1)">&gt;</button>
       </div>
-      <MonthGrid :year="year" :month="month" :days="calendar.days" />
+      <MonthGrid :year="year" :month="month" :days="calendar.days" :color="calendar.selectedColor" />
     </template>
 
     <footer>
       <p v-if="loadError" role="alert">Could not load the calendar.</p>
-      <p v-if="createError" role="alert">Could not create the calendar.</p>
       <p v-for="f in failures" :key="f" role="alert">{{ f }}</p>
     </footer>
   </main>
