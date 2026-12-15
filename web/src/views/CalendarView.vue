@@ -72,10 +72,11 @@ onMounted(async () => {
 
 <template>
   <main class="calendar-view">
-    <header>
+    <header class="page-head">
       <select
         v-if="calendar.names.length"
         data-testid="calendar-select"
+        class="title-select"
         :value="calendar.selected"
         aria-label="Calendar"
         @change="select(($event.target as HTMLSelectElement).value)"
@@ -108,7 +109,3 @@ onMounted(async () => {
     </footer>
   </main>
 </template>
-
-<style scoped>
-.nav { display: flex; align-items: center; gap: 12px; }
-</style>

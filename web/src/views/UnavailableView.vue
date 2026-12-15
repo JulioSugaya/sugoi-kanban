@@ -25,10 +25,10 @@ async function retry() {
 </script>
 
 <template>
-  <main>
+  <main class="centered">
     <h1>Service unavailable</h1>
     <p>Could not reach the server. Please try again.</p>
-    <button type="button" :disabled="busy" @click="retry">Retry</button>
+    <button type="button" class="primary" :disabled="busy" @click="retry">Retry</button>
     <p v-if="failed" role="alert">Still unavailable.</p>
   </main>
 </template>

@@ -56,6 +56,12 @@ describe('AccountsView', () => {
     expect(rows[1].text()).toContain('Reconnect')
   })
 
+  it('leaves navigation to the app sidebar', async () => {
+    const w = await mountView()
+    expect(w.find('a').exists()).toBe(false)
+    expect(w.get('h1').text()).toBe('Accounts')
+  })
+
   it('delete does nothing when confirm is declined', async () => {
     const w = await mountView()
     vi.stubGlobal('confirm', vi.fn(() => false))

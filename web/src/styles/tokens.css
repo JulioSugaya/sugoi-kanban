@@ -1,31 +1,32 @@
 /*
- * Design tokens for Sugoi Kanban, inspired by https://tasksboard.com/app
- *
- * Observed on 2026-12-14 via WebFetch of https://tasksboard.com/app:
- * the page is client-rendered (body only says "Please enable Javascript to
- * use TasksBoard."), so almost nothing was visible. The only observed value
- * is <meta name="theme-color" content="#131314">. No fonts, spacing, radius,
- * shadow, card/column layout or dark-mode rules were observable.
- *
- * Everything below other than #131314 is therefore a neutral, conventional
- * choice (system font stack, light surfaces, Google-blue accent), not a
- * measured TasksBoard value. #131314 is used as the text and header color.
- * Dark mode is intentionally omitted: the source gives no evidence of a
- * dark/light switch (theme-color alone is not proof).
+ * Design tokens for Sugoi Kanban: a light, colorful look in the spirit of monday.com's Kanban view.
+ * The values are our own choices, not copied from monday.com. Status colors come in pairs: the text color
+ * of each pair has at least 4.5:1 contrast on its background. Dark mode is intentionally omitted.
  */
 :root {
-  --color-bg: #f1f3f4;
+  --color-bg: #f6f7fb;
   --color-surface: #ffffff;
-  --color-column: #e8eaed;
-  --color-text: #131314;
-  --color-text-muted: #5f6368;
-  --color-accent: #1a73e8;
+  --color-column: #eceef6;
+  --color-hover: #e7edfb;
+  --color-text: #1f2137;
+  --color-text-muted: #5d6078;
+  --color-accent: #0b66d8;
+  --color-accent-hover: #0852b0;
   --color-accent-contrast: #ffffff;
-  --color-border: #dadce0;
-  --color-danger: #b3261e;
+  --color-border: #d3d6e4;
+  --color-danger: #c22a43;
 
-  --radius-sm: 4px;
-  --radius-md: 8px;
+  --status-todo: #676a82;
+  --status-todo-text: #ffffff;
+  --status-doing: #fdae44;
+  --status-doing-text: #1f2137;
+  --status-blocked: #cf2f48;
+  --status-blocked-text: #ffffff;
+  --status-done: #1fc77e;
+  --status-done-text: #1f2137;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
 
   --space-1: 4px;
   --space-2: 8px;
@@ -36,6 +37,8 @@
   --font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-size: 14px;
 
-  --shadow-card: 0 1px 2px rgba(19, 19, 20, 0.15), 0 1px 3px rgba(19, 19, 20, 0.1);
-  --gutter: 16px;
+  --shadow-card: 0 1px 3px rgba(31, 33, 55, 0.14);
+  --shadow-raised: 0 4px 12px rgba(31, 33, 55, 0.18);
+  --shadow-dialog: 0 12px 40px rgba(31, 33, 55, 0.3);
+  --sidebar-width: 208px;
 }

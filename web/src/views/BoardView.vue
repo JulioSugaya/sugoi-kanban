@@ -6,6 +6,7 @@ import { useBoardStore } from '../stores/board'
 import { useCalendarStore } from '../stores/calendar'
 import { useAccountsStore } from '../stores/accounts'
 import BoardColumn from '../components/BoardColumn.vue'
+import ModalDialog from '../components/ModalDialog.vue'
 
 const LABELS: Record<ColumnId, string> = { todo: 'To do', doing: 'Doing', blocked: 'Blocked', done: 'Done' }
 
@@ -21,6 +22,9 @@ const actionMessage = ref('That change could not be saved.')
 const editing = ref<{ id: string; title: string; due: string; column: ColumnId } | null>(null)
 const editTitleMissing = ref(false)
 
+const adding = ref(false)
+/** The last create was rejected by every account, so nothing was saved. */
+const createRejected = ref(false)
 const title = ref('')
 const due = ref('')
 const column = ref<ColumnId>('todo')
@@ -99,14 +103,27 @@ async function deleteEditing() {
   }
 }
 
+function openAdd() {
+  titleMissing.value = false
+  actionError.value = false
+  createRejected.value = false
+  adding.value = true
+}
+
 async function submit() {
   const t = title.value.trim()
   titleMissing.value = !t
   if (!t) return
   actionError.value = false
+  createRejected.value = false
   actionMessage.value = 'That change could not be saved.'
   try {
     await board.create({ title: t, ...(due.value ? { due: due.value } : {}), column: column.value })
+    if (board.results.length && !board.results.some((r) => r.ok)) {
+      createRejected.value = true
+      return
+    }
+    adding.value = false
     title.value = ''
     due.value = ''
     column.value = 'todo'
@@ -128,10 +145,11 @@ onMounted(async () => {
 
 <template>
   <main class="board-view">
-    <header>
+    <header class="page-head">
       <select
         v-if="calendar.names.length"
         data-testid="calendar-select"
+        class="title-select"
         :value="calendar.selected"
         aria-label="Calendar"
         @change="select(($event.target as HTMLSelectElement).value)"
@@ -139,29 +157,50 @@ onMounted(async () => {
         <option v-for="n in calendar.names" :key="n" :value="n">{{ n }}</option>
       </select>
       <p v-else>Create a calendar first</p>
+      <button v-if="calendar.names.length" type="button" class="primary" data-testid="new-task" @click="openAdd">New task</button>
     </header>
 
-    <form v-if="calendar.names.length" @submit.prevent="submit">
-      <input v-model="title" data-testid="new-title" placeholder="New task" aria-label="Title" />
-      <input v-model="due" data-testid="new-due" type="date" aria-label="Due date" />
-      <select v-model="column" data-testid="new-column" aria-label="Column">
-        <option v-for="id in COLUMNS" :key="id" :value="id">{{ LABELS[id] }}</option>
-      </select>
-      <button type="submit">Add</button>
-      <span v-if="titleMissing" role="alert">Title is required.</span>
-    </form>
+    <ModalDialog v-if="adding" title="New task" @close="adding = false">
+      <form class="stacked" @submit.prevent="submit">
+        <label>Title <input v-model="title" data-testid="new-title" autofocus /></label>
+        <span v-if="titleMissing" role="alert">Title is required.</span>
+        <label>Due date <input v-model="due" data-testid="new-due" type="date" /></label>
+        <label>
+          Status
+          <select v-model="column" data-testid="new-column">
+            <option v-for="id in COLUMNS" :key="id" :value="id">{{ LABELS[id] }}</option>
+          </select>
+        </label>
+        <p v-if="actionError" role="alert">{{ actionMessage }}</p>
+        <template v-if="createRejected">
+          <p v-for="f in failures" :key="f" role="alert">{{ f }}</p>
+        </template>
+        <div class="actions">
+          <button type="submit">Add</button>
+          <button type="button" @click="adding = false">Cancel</button>
+        </div>
+      </form>
+    </ModalDialog>
 
-    <form v-if="editing" data-testid="edit-form" class="edit-form" @submit.prevent="submitEdit">
-      <input v-model="editing.title" data-testid="edit-title" aria-label="Edit title" />
-      <input v-model="editing.due" data-testid="edit-due" type="date" aria-label="Edit due date" />
-      <select v-model="editing.column" data-testid="edit-column" aria-label="Edit column">
-        <option v-for="id in COLUMNS" :key="id" :value="id">{{ LABELS[id] }}</option>
-      </select>
-      <button type="submit">Save</button>
-      <button type="button" data-testid="edit-delete" @click="deleteEditing">Delete</button>
-      <button type="button" data-testid="edit-cancel" @click="editing = null">Cancel</button>
-      <span v-if="editTitleMissing" role="alert">Title is required.</span>
-    </form>
+    <ModalDialog v-if="editing" title="Edit task" side @close="editing = null">
+      <form data-testid="edit-form" class="stacked" @submit.prevent="submitEdit">
+        <label>Title <input v-model="editing.title" data-testid="edit-title" autofocus /></label>
+        <span v-if="editTitleMissing" role="alert">Title is required.</span>
+        <label>Due date <input v-model="editing.due" data-testid="edit-due" type="date" /></label>
+        <label>
+          Status
+          <select v-model="editing.column" data-testid="edit-column">
+            <option v-for="id in COLUMNS" :key="id" :value="id">{{ LABELS[id] }}</option>
+          </select>
+        </label>
+        <p v-if="actionError" role="alert">{{ actionMessage }}</p>
+        <div class="actions">
+          <button type="submit">Save</button>
+          <button type="button" data-testid="edit-cancel" @click="editing = null">Cancel</button>
+          <button type="button" class="danger" data-testid="edit-delete" @click="deleteEditing">Delete</button>
+        </div>
+      </form>
+    </ModalDialog>
 
     <div v-if="calendar.names.length" class="columns">
       <BoardColumn
@@ -184,6 +223,3 @@ onMounted(async () => {
     </footer>
   </main>
 </template>
-
-<style scoped>
-</style>

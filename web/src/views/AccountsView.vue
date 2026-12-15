@@ -90,12 +90,11 @@ async function remove(id: string) {
 </script>
 
 <template>
-  <header class="app-header">
-    <RouterLink to="/board">Board</RouterLink>
-    <RouterLink to="/calendar">Calendar</RouterLink>
-    <h1>Accounts</h1>
-  </header>
   <main>
+    <header class="page-head">
+      <h1>Accounts</h1>
+      <button type="button" class="primary" data-test="add" :disabled="busy" @click="startOauth">Add account</button>
+    </header>
     <p v-if="loadError" class="error" role="alert">{{ loadError }}</p>
     <p v-if="pageError" class="error" role="alert">{{ pageError }}</p>
     <ul class="accounts">
@@ -109,6 +108,5 @@ async function remove(id: string) {
         @reconnect="startOauth"
       />
     </ul>
-    <button type="button" data-test="add" :disabled="busy" @click="startOauth">Add account</button>
   </main>
 </template>

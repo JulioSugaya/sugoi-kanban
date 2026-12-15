@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { BoardCard } from '../api'
+import { readableText } from '../colors'
 
 const props = defineProps<{ year: number; month: number; days: Record<string, BoardCard[]> }>()
 
@@ -39,7 +40,8 @@ const cells = computed(() => {
             :key="`${card.accountId}:${card.id}`"
             class="chip"
             data-testid="chip"
-            :style="{ backgroundColor: card.color }"
+            :title="card.title"
+            :style="{ backgroundColor: card.color, color: readableText(card.color) }"
           >{{ card.title }}</div>
           <div v-if="c.cards.length > MAX_CHIPS" class="more">+{{ c.cards.length - MAX_CHIPS }} more</div>
         </div>
@@ -47,11 +49,3 @@ const cells = computed(() => {
     </div>
   </div>
 </template>
-
-<style scoped>
-.month-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
-.cell { min-height: 80px; border: 1px solid var(--color-border); padding: 2px; }
-.cell.blank { border-color: transparent; }
-.chip { font-size: 12px; padding: 1px 4px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.more { font-size: 12px; }
-</style>

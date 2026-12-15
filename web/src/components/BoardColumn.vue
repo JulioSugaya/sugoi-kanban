@@ -12,8 +12,11 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <section data-testid="column" class="column" @dragover.prevent @drop.prevent="emit('drop-card', id)">
-    <h2 data-testid="column-title">{{ title }}</h2>
+  <section data-testid="column" class="column" :class="`status-${id}`" @dragover.prevent @drop.prevent="emit('drop-card', id)">
+    <header class="column-head">
+      <h2 data-testid="column-title">{{ title }}</h2>
+      <span class="count" data-testid="column-count">{{ cards.length }}</span>
+    </header>
     <TaskCard
       v-for="c in cards"
       :key="`${c.accountId}\u0000${c.id}`"
@@ -24,6 +27,3 @@ const emit = defineEmits<{
     />
   </section>
 </template>
-
-<style scoped>
-</style>

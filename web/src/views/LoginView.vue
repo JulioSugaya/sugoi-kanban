@@ -31,9 +31,9 @@ async function submit() {
 </script>
 
 <template>
-  <main>
+  <main class="centered">
     <h1>Sugoi Kanban</h1>
-    <form @submit.prevent="submit">
+    <form class="stacked" @submit.prevent="submit">
       <label>
         Username
         <input v-model="username" name="username" type="text" autocomplete="username" required />

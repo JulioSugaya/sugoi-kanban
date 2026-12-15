@@ -19,6 +19,7 @@ vi.mock('../src/api', () => ({
 import * as api from '../src/api'
 import BoardView from '../src/views/BoardView.vue'
 import { useBoardStore } from '../src/stores/board'
+import { formatDue } from '../src/dates'
 
 const m = vi.mocked(api)
 const accounts = [
@@ -42,8 +43,8 @@ async function mountView(opts: { names?: string[]; results?: any[] } = {}) {
 
 const colorOf = (css: string) => {
   const d = document.createElement('div')
-  d.style.borderLeftColor = css
-  return d.style.borderLeftColor
+  d.style.backgroundColor = css
+  return d.style.backgroundColor
 }
 
 beforeEach(() => {
@@ -58,13 +59,20 @@ describe('BoardView', () => {
     expect(m.getBoard).toHaveBeenCalledWith('Home')
   })
 
-  it('stripes each card with its account color and keys copies separately', async () => {
+  it('shows how many cards each column holds', async () => {
+    const w = await mountView()
+    expect(w.findAll('[data-testid="column-count"]').map((c) => c.text())).toEqual(['2', '1', '0', '0'])
+  })
+
+  it('marks each card with its account color and keys copies separately', async () => {
     const w = await mountView()
     const mapped = w.findAll('[data-testid="task-card"]').filter((c) => c.text().includes('Mapped one'))
     expect(mapped).toHaveLength(2)
-    expect((mapped[0].element as HTMLElement).style.borderLeftColor).toBe(colorOf('#ff0000'))
-    expect((mapped[1].element as HTMLElement).style.borderLeftColor).toBe(colorOf('#00ff00'))
-    expect(mapped[0].text()).toContain('2026-12-20')
+    const dotColor = (c: (typeof mapped)[number]) =>
+      (c.get('[data-testid="account-dot"]').element as HTMLElement).style.backgroundColor
+    expect(dotColor(mapped[0])).toBe(colorOf('#ff0000'))
+    expect(dotColor(mapped[1])).toBe(colorOf('#00ff00'))
+    expect(mapped[0].text()).toContain(formatDue('2026-12-20'))
   })
 
   it('renders untracked cards as not draggable with a marker', async () => {
@@ -124,6 +132,7 @@ describe('BoardView', () => {
     const w = await mountView({ names: [] })
     expect(w.text()).toContain('Create a calendar first')
     expect(w.find('form').exists()).toBe(false)
+    expect(w.find('[data-testid="new-task"]').exists()).toBe(false)
     expect(m.getBoard).not.toHaveBeenCalled()
   })
 
@@ -131,6 +140,8 @@ describe('BoardView', () => {
     const w = await mountView()
     const store = useBoardStore()
     const spy = vi.spyOn(store, 'create').mockResolvedValue()
+    expect(w.find('form').exists()).toBe(false)
+    await w.get('[data-testid="new-task"]').trigger('click')
     await w.get('form').trigger('submit')
     expect(spy).not.toHaveBeenCalled()
     await w.get('input[data-testid="new-title"]').setValue('  Buy milk ')
@@ -138,7 +149,47 @@ describe('BoardView', () => {
     await w.get('select[data-testid="new-column"]').setValue('doing')
     await w.get('form').trigger('submit')
     expect(spy).toHaveBeenCalledWith({ title: 'Buy milk', due: '2026-12-25', column: 'doing' })
+    await flushPromises()
+    expect(w.find('form').exists()).toBe(false)
   })
+
+  it('keeps the new task form open, with its text and the error, when the request fails', async () => {
+    m.createTask.mockRejectedValue(new Error('SECRET raw'))
+    const w = await mountView()
+    await w.get('[data-testid="new-task"]').trigger('click')
+    await w.get('[data-testid="new-title"]').setValue('Buy milk')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect((w.get('[data-testid="new-title"]').element as HTMLInputElement).value).toBe('Buy milk')
+    expect(w.get('dialog').text()).toContain('That change could not be saved.')
+    expect(w.text()).not.toContain('SECRET')
+  })
+
+  it('keeps the new task form open when every account rejects the task', async () => {
+    m.createTask.mockResolvedValue({ localId: 'L9', results: [{ accountId: 'a1', ok: false, error: 'boom' }] })
+    const w = await mountView()
+    await w.get('[data-testid="new-task"]').trigger('click')
+    await w.get('[data-testid="new-title"]').setValue('Buy milk')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect((w.get('[data-testid="new-title"]').element as HTMLInputElement).value).toBe('Buy milk')
+    expect(w.get('dialog').text()).toContain('Account ann@x.com could not be updated.')
+  })
+
+  it('closes the new task form when at least one account accepts the task', async () => {
+    m.createTask.mockResolvedValue({
+      localId: 'L9',
+      results: [{ accountId: 'a1', ok: false, error: 'boom' }, { accountId: 'a2', ok: true }],
+    })
+    const w = await mountView()
+    await w.get('[data-testid="new-task"]').trigger('click')
+    await w.get('[data-testid="new-title"]').setValue('Buy milk')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(w.find('dialog').exists()).toBe(false)
+    expect(w.get('[data-testid="board-footer"]').text()).toContain('Account ann@x.com could not be updated.')
+  })
+
   describe('edit and delete', () => {
     const cardWith = (w: Awaited<ReturnType<typeof mountView>>, text: string) =>
       w.findAll('[data-testid="task-card"]').find((c) => c.text().includes(text))!
@@ -175,6 +226,7 @@ describe('BoardView', () => {
       await flushPromises()
       expect(w.get('[data-testid="board-footer"]').text()).toContain('That change could not be saved.')
       expect(w.text()).not.toContain('SECRET')
+      expect(w.get('dialog').text()).toContain('That change could not be saved.')
       expect(w.find('[data-testid="edit-form"]').exists()).toBe(true)
     })
 
