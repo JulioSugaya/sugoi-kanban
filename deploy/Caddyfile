@@ -1,0 +1,32 @@
+{
+	# Port 80 belongs to the media server's admin page: use 443 only.
+	auto_https disable_redirects
+	admin off
+}
+
+{$DOMAIN} {
+	# Proves ownership of the name through DNS, so nothing has to be reachable from the internet.
+	tls {
+		dns duckdns {env.DUCKDNS_TOKEN}
+	}
+	encode
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy same-origin
+	}
+
+	handle /api/* {
+		reverse_proxy 127.0.0.1:3000
+	}
+	handle {
+		root * /srv
+		# File names under /assets change with their content; everything else must be checked for updates.
+		@assets path /assets/*
+		@pages not path /assets/*
+		header @assets Cache-Control "public, max-age=31536000, immutable"
+		header @pages Cache-Control no-cache
+		try_files {path} /index.html
+		file_server
+	}
+}

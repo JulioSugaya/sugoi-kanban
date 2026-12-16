@@ -1,0 +1,40 @@
+# See README.md in this folder. Settings come from .env next to this file.
+name: sugoi-kanban
+
+x-common: &common
+  # Shares the Pi's own network: the API stays on 127.0.0.1, and a VPN on the Pi has no Docker network to interfere with.
+  network_mode: host
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    options: { max-size: 10m, max-file: "3" }
+
+services:
+  api:
+    <<: *common
+    build: { context: .., dockerfile: deploy/api.Dockerfile }
+    environment:
+      TOKEN_KEY: ${TOKEN_KEY:?set it in deploy/.env}
+      SESSION_SECRET: ${SESSION_SECRET:?set it in deploy/.env}
+      STATE_SECRET: ${STATE_SECRET:?set it in deploy/.env}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?set it in deploy/.env}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:?set it in deploy/.env}
+      OAUTH_REDIRECT_URI: https://${DOMAIN:?set it in deploy/.env}/api/oauth/callback
+      COOKIE_SECURE: "true"
+    volumes:
+      # Long form: fail when a folder is missing (disk not mounted) instead of creating an empty one.
+      - { type: bind, source: "${DATA_DIR:?set it in deploy/.env}", target: /data, bind: { create_host_path: false } }
+      - { type: bind, source: "${BACKUP_DIR:?set it in deploy/.env}", target: /backups, bind: { create_host_path: false } }
+
+  caddy:
+    <<: *common
+    build: { context: .., dockerfile: deploy/caddy.Dockerfile }
+    environment:
+      DOMAIN: ${DOMAIN}
+      DUCKDNS_TOKEN: ${DUCKDNS_TOKEN:?set it in deploy/.env}
+    volumes:
+      - caddy_data:/data
+
+volumes:
+  # Holds the certificate: keep it, Let's Encrypt limits how often a new one can be requested.
+  caddy_data:

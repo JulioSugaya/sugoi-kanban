@@ -79,6 +79,9 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   const { db, config } = deps;
   const logging = deps.logger === true || deps.logStream !== undefined;
   const app = Fastify({
+    // Take the visitor's address from X-Forwarded-For only when a proxy on this machine (Caddy) sent it; the login
+    // limiter counts per address.
+    trustProxy: "loopback",
     logger: logging
       ? {
           level: "info",
@@ -164,7 +167,7 @@ export async function main(env: Record<string, string | undefined> = process.env
   process.once("SIGINT", shutdown);
   process.once("SIGTERM", shutdown);
 
-  // 127.0.0.1 only: remote access is a later, separate design (Cloudflare in front).
+  // 127.0.0.1 only: other devices go through the proxy on this machine (see deploy/README.md).
   await app.listen({ host: "127.0.0.1", port });
 }
 

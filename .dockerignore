@@ -1,0 +1,17 @@
+# Only what the images need. Secrets and data must never end up in an image.
+*
+!api/package.json
+!api/package-lock.json
+!api/tsconfig.json
+!api/src
+!web/package.json
+!web/package-lock.json
+!web/index.html
+!web/vite.config.ts
+!web/tsconfig*.json
+!web/public
+!web/src
+!shared
+!deploy/Caddyfile
+**/.env*
+**/.DS_Store

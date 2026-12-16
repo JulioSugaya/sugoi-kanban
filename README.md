@@ -2,7 +2,7 @@
 
 A Kanban board (To do, Doing, Blocked, Done) and merged month calendar over the Google Tasks of several Google accounts. A Fastify API with SQLite (`api/`) serves a Vue 3 app (`web/`).
 
-This guide covers local development on macOS only. Deployment is out of scope.
+This guide covers local development on macOS. To run the app on a Raspberry Pi, see [deploy/README.md](deploy/README.md).
 
 ## 1. Prerequisites
 

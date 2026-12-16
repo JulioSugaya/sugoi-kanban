@@ -1,0 +1,102 @@
+# Running on the Raspberry Pi
+
+For a 64-bit Pi on the home network. Devices on the home Wi-Fi open `https://<name>.duckdns.org`; nothing is reachable
+from the internet. Two containers run: `caddy` (screens, certificate, port 443) and `api` (only reachable through Caddy).
+Background and decisions: [design](../docs/superpowers/specs/2026-12-16-raspberry-pi-deployment-design.md).
+
+Commands marked **Pi** run on the Pi over SSH, **Mac** on the Mac. Replace anything in `<...>`.
+
+## 1. Home network
+
+1. In the router, reserve the Pi's current address (DHCP reservation), so it never changes.
+2. Sign in at https://www.duckdns.org, add a name, and set its **current ip** to the Pi's home address
+   (`hostname -I` on the Pi shows it). Keep the token shown at the top of that page secret.
+3. On a phone or computer on the Wi-Fi, check the name: `nslookup <name>.duckdns.org` must show the Pi's address. If it
+   shows nothing, the router blocks names that point inside the home ("DNS rebind protection"): add an exception for
+   the name.
+
+## 2. Google
+
+In the Google Cloud Console, open the OAuth client and **add** this redirect address, keeping the localhost one:
+
+    https://<name>.duckdns.org/api/oauth/callback
+
+Set the app's publishing status to **In production**, otherwise links are expected to expire after 7 days.
+
+## 3. Docker (Pi)
+
+On OpenMediaVault, install Docker with the **omv-extras** and **openmediavault-compose** plugins, so that
+OpenMediaVault manages it. Otherwise follow https://docs.docker.com/engine/install/debian/. Check with:
+
+    docker compose version
+
+If `docker` needs `sudo`, use `sudo` for every `docker` command and script below.
+
+## 4. The project (Pi)
+
+    git clone https://github.com/JulioSugaya/sugoi-kanban.git
+    cd sugoi-kanban/deploy
+    cp .env.example .env && chmod 600 .env
+
+Make one folder for the data and one for the backups, on two different disks. `1000` is the user inside the container.
+
+    sudo install -d -o 1000 -g 1000 -m 700 /srv/<first-disk>/sugoi-kanban /srv/<second-disk>/sugoi-kanban-backups
+
+Fill in `.env` (`nano .env`). Take the last five values from `api/.env` on the Mac. `TOKEN_KEY` must be the same one.
+
+## 5. Move the data
+
+**Mac:** stop the app (Ctrl+C in the API terminal), then copy the database:
+
+    scp api/data/sugoi.db <user>@<pi-address>:/tmp/sugoi.db
+
+**Pi:**
+
+    sudo install -o 1000 -g 1000 -m 600 /tmp/sugoi.db /srv/<first-disk>/sugoi-kanban/sugoi.db
+    rm /tmp/sugoi.db
+
+From now on use only the Pi. The Mac keeps a separate, outdated copy.
+
+## 6. Start (Pi)
+
+    docker compose up -d --build     # the first build takes several minutes
+    docker compose ps                # api must become "healthy"
+    docker compose logs caddy        # look for "certificate obtained successfully"
+
+Open `https://<name>.duckdns.org` from a phone, log in with your usual username, and check the board and accounts. Then
+restart the Pi and check that the app and the media server come back by themselves.
+
+To add a person's login: `docker compose exec api node dist/cli/add-user.js <username>`
+
+## 7. Nightly backup (Pi)
+
+    ./backup.sh
+    echo "30 3 * * * root $PWD/backup.sh 2>&1 | logger -t sugoi-backup" | sudo tee /etc/cron.d/sugoi-kanban
+
+The newest 14 copies are kept. See results with `journalctl -t sugoi-backup`.
+
+**Store `TOKEN_KEY` in a password manager.** Without it the Google links in a backup cannot be read.
+
+To restore: `docker compose stop api`, copy a backup over `sugoi.db` as in step 5, then `docker compose start api`.
+
+## Updating (Pi)
+
+    ./update.sh
+
+It backs up first, then installs the latest version from GitHub.
+
+## When something is wrong
+
+| What you see | Check |
+| --- | --- |
+| The name does not open at all | Is the device on the home Wi-Fi? `nslookup <name>.duckdns.org` (step 1) |
+| Works only with the VPN off on a phone | Allow local network access in the VPN app |
+| No device can connect while the Pi uses a VPN | Allow local network access on the Pi too (NordVPN calls it LAN Discovery) |
+| Certificate warning | `docker compose logs caddy`; is `DUCKDNS_TOKEN` right? |
+| `redirect_uri_mismatch` from Google | The address in step 2 must match exactly |
+| "bind source path does not exist" | A folder from step 4 is missing, or its disk is not mounted |
+
+## Going back
+
+**Pi:** `docker compose down`. The data and backups stay in their folders. **Mac:** start the app as before, after copying
+the Pi's `sugoi.db` back to `api/data/` if you want the latest data.
