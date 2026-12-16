@@ -7,7 +7,7 @@
 {$DOMAIN} {
 	# Proves ownership of the name through DNS, so nothing has to be reachable from the internet.
 	tls {
-		dns duckdns {env.DUCKDNS_TOKEN}
+		dns cloudflare {env.CLOUDFLARE_API_TOKEN}
 	}
 	encode
 	header {

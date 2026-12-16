@@ -31,7 +31,7 @@ services:
     build: { context: .., dockerfile: deploy/caddy.Dockerfile }
     environment:
       DOMAIN: ${DOMAIN}
-      DUCKDNS_TOKEN: ${DUCKDNS_TOKEN:?set it in deploy/.env}
+      CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:?set it in deploy/.env}
     volumes:
       - caddy_data:/data
 

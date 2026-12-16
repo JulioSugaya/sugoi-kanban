@@ -1,6 +1,6 @@
 # Running on the Raspberry Pi
 
-For a 64-bit Pi on the home network. Devices on the home Wi-Fi open `https://<name>.duckdns.org`; nothing is reachable
+For a 64-bit Pi on the home network. Devices on the home Wi-Fi open `https://<name>.<domain>`; nothing is reachable
 from the internet. Two containers run: `caddy` (screens, certificate, port 443) and `api` (only reachable through Caddy).
 Background and decisions: [design](../docs/superpowers/specs/2026-12-16-raspberry-pi-deployment-design.md).
 
@@ -9,9 +9,12 @@ Commands marked **Pi** run on the Pi over SSH, **Mac** on the Mac. Replace anyth
 ## 1. Home network
 
 1. In the router, reserve the Pi's current address (DHCP reservation), so it never changes.
-2. Sign in at https://www.duckdns.org, add a name, and set its **current ip** to the Pi's home address
-   (`hostname -I` on the Pi shows it). Keep the token shown at the top of that page secret.
-3. On a phone or computer on the Wi-Fi, check the name: `nslookup <name>.duckdns.org` must show the Pi's address. If it
+2. In the Cloudflare dashboard, open your domain's **DNS** records and add an `A` record: the name you want (for example
+   `kanban`), the Pi's home address (`hostname -I` on the Pi shows it), and **DNS only** (grey cloud). With the orange
+   cloud the app cannot open, because Cloudflare cannot reach an address inside the home.
+3. In Cloudflare, under **My Profile > API Tokens**, create a custom token with the permissions **Zone / Zone / Read** and
+   **Zone / DNS / Edit**, limited to this one domain. It is shown once; it goes only into `.env` on the Pi (step 4).
+4. On a phone or computer on the Wi-Fi, check the name: `nslookup <name>.<domain>` must show the Pi's address. If it
    shows nothing, the router blocks names that point inside the home ("DNS rebind protection"): add an exception for
    the name.
 
@@ -19,7 +22,7 @@ Commands marked **Pi** run on the Pi over SSH, **Mac** on the Mac. Replace anyth
 
 In the Google Cloud Console, open the OAuth client and **add** this redirect address, keeping the localhost one:
 
-    https://<name>.duckdns.org/api/oauth/callback
+    https://<name>.<domain>/api/oauth/callback
 
 Set the app's publishing status to **In production**, otherwise links are expected to expire after 7 days.
 
@@ -63,7 +66,7 @@ From now on use only the Pi. The Mac keeps a separate, outdated copy.
     docker compose ps                # api must become "healthy"
     docker compose logs caddy        # look for "certificate obtained successfully"
 
-Open `https://<name>.duckdns.org` from a phone, log in with your usual username, and check the board and accounts. Then
+Open `https://<name>.<domain>` from a phone, log in with your usual username, and check the board and accounts. Then
 restart the Pi and check that the app and the media server come back by themselves.
 
 To add a person's login: `docker compose exec api node dist/cli/add-user.js <username>`
@@ -89,10 +92,11 @@ It backs up first, then installs the latest version from GitHub.
 
 | What you see | Check |
 | --- | --- |
-| The name does not open at all | Is the device on the home Wi-Fi? `nslookup <name>.duckdns.org` (step 1) |
+| The name does not open at all | Is the device on the home Wi-Fi? `nslookup <name>.<domain>` (step 1) |
 | Works only with the VPN off on a phone | Allow local network access in the VPN app |
 | No device can connect while the Pi uses a VPN | Allow local network access on the Pi too (NordVPN calls it LAN Discovery) |
-| Certificate warning | `docker compose logs caddy`; is `DUCKDNS_TOKEN` right? |
+| Certificate warning | `docker compose logs caddy`; does `CLOUDFLARE_API_TOKEN` have both permissions from step 1? |
+| "timed out waiting for record" or "expected 1 zone, got 0" in the Caddy log | Add `resolvers 1.1.1.1` below the `dns` line in `Caddyfile`, then `docker compose up -d --build` |
 | `redirect_uri_mismatch` from Google | The address in step 2 must match exactly |
 | "bind source path does not exist" | A folder from step 4 is missing, or its disk is not mounted |
 

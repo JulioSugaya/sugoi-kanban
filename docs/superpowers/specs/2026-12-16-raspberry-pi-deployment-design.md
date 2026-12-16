@@ -1,6 +1,6 @@
 # Raspberry Pi deployment: design
 
-Status: approved on 2026-12-16. The guide is in [deploy/README.md](../../../deploy/README.md).
+Status: approved on 2026-12-16; DuckDNS replaced by the owner's own domain at Cloudflare the same day. The guide is in [deploy/README.md](../../../deploy/README.md).
 
 ## Intent
 
@@ -23,19 +23,21 @@ home Wi-Fi, without disturbing the media server or opening the home network to t
 - **Kubernetes (k3s):** made for several machines or copies; adds load and upkeep with no gain on one Pi. Rejected.
 
 Access: **home Wi-Fi only (picked by the user)**. Tailscale was dropped because phones allow one VPN at a time and the
-household may already use one. A public Cloudflare address was dropped because it is not needed.
+household may already use one. Publishing the app through Cloudflare's proxy was dropped because it is not
+needed; Cloudflare only provides the name.
 
 ## Design
 
-    phone on Wi-Fi -- https://<name>.duckdns.org --> Pi: Caddy :443 --+-- screens (static files)
-                                                                      +-- /api --> API on 127.0.0.1:3000 --> SQLite
+    phone on Wi-Fi -- https://<name>.<domain> --> Pi: Caddy :443 --+-- screens (static files)
+                                                                   +-- /api --> API on 127.0.0.1:3000 --> SQLite
 
 - **Two containers.** `caddy` holds the built screens and the certificate. `api` runs the compiled API on Node 22 as a
   non-root user.
 - **Host networking** for both. The API keeps listening on 127.0.0.1 only, so it is reachable only through Caddy, and
   a VPN's firewall has no separate Docker network to interfere with.
-- **Address and certificate.** A free DuckDNS name points to the Pi's home address. Caddy, built with the DuckDNS
-  module, gets and renews a Let's Encrypt certificate through DNS, so no router port is opened.
+- **Address and certificate.** A name in the owner's Cloudflare domain points to the Pi's home address (DNS only,
+  not proxied). Caddy, built with the Cloudflare module, gets and renews a
+  Let's Encrypt certificate through DNS, so no router port is opened.
 - **Data.** The database lives in a folder on the Pi outside the containers, so updates never touch it.
 - **Secrets.** `deploy/.env` on the Pi, readable only by its owner and ignored by git.
 - **Backups.** Every night a consistent copy of the database goes to a disk other than the SD card; the last 14 are
@@ -53,9 +55,9 @@ household may already use one. A public Cloudflare address was dropped because i
 
 1. **Check the Pi:** ports 80 and 443 free, system version, disks, VPN settings.
 2. **Build and test on the Mac:** the app changes, test-first, then both containers.
-3. **Prepare the home network:** fixed address for the Pi in the router; create the DuckDNS name; confirm a phone on
-   Wi-Fi can resolve it.
-4. **Prepare Google:** add `https://<name>.duckdns.org/api/oauth/callback` next to the localhost address, and publish
+3. **Prepare the home network:** fixed address for the Pi in the router; create the Cloudflare record and
+   API token; confirm a phone on Wi-Fi can resolve the name.
+4. **Prepare Google:** add `https://<name>.<domain>/api/oauth/callback` next to the localhost address, and publish
    the app to Production so links are not expected to expire after 7 days.
 5. **Install on the Pi:** Docker, the project, the settings; start with an empty database and open the page.
 6. **Move the data:** stop the app on the Mac, copy the database and the same `TOKEN_KEY`, start, and check that
@@ -70,7 +72,7 @@ To undo at any point: stop the containers and start the app on the Mac again.
 - A VPN can block other devices at home. The media server presumably works with it already, so the same setting
   should cover this app; step 1 confirms it.
 - Some routers refuse names that point to a home address. Found in step 3; fixed by a router exception.
-- DuckDNS outages can delay a certificate renewal. Caddy retries well before the certificate expires.
+- The Cloudflare token can change the domain's DNS records. It is limited to that one domain and stays in `deploy/.env`.
 - The Mac and the Pi must not both be used afterwards: each would have its own database and they would drift apart.
 
 ## Non-goals
