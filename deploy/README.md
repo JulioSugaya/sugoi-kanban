@@ -69,7 +69,8 @@ From now on use only the Pi. The Mac keeps a separate, outdated copy.
 Open `https://<name>.<domain>` from a phone, log in with your usual username, and check the board and accounts. Then
 restart the Pi and check that the app and the media server come back by themselves.
 
-To add a person's login: `docker compose exec api node dist/cli/add-user.js <username>`
+To add a person's login: `docker compose exec api node dist/cli/add-user.js <username>`. Everyone sees and edits the
+same board, calendars and linked Google accounts.
 
 ## 7. Nightly backup (Pi)
 

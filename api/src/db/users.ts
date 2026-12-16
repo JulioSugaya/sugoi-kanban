@@ -122,3 +122,12 @@ export function createUserRepo(db: Db): UserRepo {
     },
   };
 }
+
+/**
+ * The household shares one board: accounts, calendars and tasks are all stored under the first user ever created.
+ * Returns that user's id for any existing user, otherwise undefined.
+ */
+export function createFindBoardOwner(db: Db): (userId: string) => string | undefined {
+  const stmt = db.prepare("SELECT id FROM users WHERE EXISTS (SELECT 1 FROM users WHERE id = ?) ORDER BY rowid LIMIT 1");
+  return (userId) => (stmt.get(userId) as { id: string } | undefined)?.id;
+}

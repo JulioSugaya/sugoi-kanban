@@ -22,8 +22,8 @@ beforeEach(async () => {
   await createUserRepo(db).create("alice", "correct horse battery");
 });
 
-async function loggedIn(app: Awaited<ReturnType<typeof buildServer>>) {
-  const res = await app.inject({ method: "POST", url: "/api/auth/login", payload: { username: "alice", password: "correct horse battery" } });
+async function loggedIn(app: Awaited<ReturnType<typeof buildServer>>, username = "alice", password = "correct horse battery") {
+  const res = await app.inject({ method: "POST", url: "/api/auth/login", payload: { username, password } });
   return res.cookies.find((c) => c.name === "sid")!.value;
 }
 
@@ -63,16 +63,46 @@ describe("buildServer", () => {
     expect(created.statusCode).toBe(400);
   });
 
-  it("scopes data to the session user", async () => {
+  it("shows every user the first user's board", async () => {
     const users = createUserRepo(db);
-    const bob = await users.create("bob", "another good password");
     const alice = (await users.findByUsername("alice"))!;
+    await users.create("aaron", "another good password"); // sorts before alice: age counts, not the name
     const repo = createAccountRepo(db, config.tokenKey);
-    await repo.add(bob.id, { id: "a1", email: "bob@x.com", color: "#111111", refreshToken: seal("rt", config.tokenKey), needsReconnect: false });
+    const refreshToken = seal("rt", config.tokenKey);
+    await repo.add(alice.id, { id: "a1", email: "alice@x.com", color: "#111111", refreshToken, needsReconnect: false });
+    db.prepare("INSERT INTO calendars (user_id, name, list_ids_json) VALUES (?, 'Home', '{}')").run(alice.id);
     const app = await buildServer({ db, config });
-    const sid = await loggedIn(app);
-    expect(alice.username).toBe("alice");
-    expect((await app.inject({ url: "/api/accounts", cookies: { sid } })).json()).toEqual([]);
+    const sid = await loggedIn(app, "aaron", "another good password");
+    const get = async (url: string) => (await app.inject({ url, cookies: { sid } })).json();
+    expect(await get("/api/auth/me")).toEqual({ username: "aaron" });
+    expect((await get("/api/accounts")).map((a: { email: string }) => a.email)).toEqual(["alice@x.com"]);
+    expect((await get("/api/calendars")).map((c: { name: string }) => c.name)).toEqual(["Home"]);
+  });
+
+  it("stores what any user links or changes on the shared board", async () => {
+    await createUserRepo(db).create("bob", "another good password");
+    const app = await buildServer({
+      db,
+      config,
+      exchangeCode: async () => ({ refreshToken: "rt", idToken: "id" }),
+      emailFromIdToken: () => "bob@x.com",
+      makeClients: () => ({}) as never,
+    });
+    const bob = await loggedIn(app, "bob", "another good password");
+    const start = await app.inject({ url: "/api/oauth/start", cookies: { sid: bob } });
+    const state = new URL(start.json().url).searchParams.get("state")!;
+    const linked = await app.inject({ url: `/api/oauth/callback?code=c&state=${encodeURIComponent(state)}`, cookies: { sid: bob } });
+    expect(linked.statusCode).toBe(302);
+    const accounts = await app.inject({ url: "/api/accounts", cookies: { sid: await loggedIn(app) } });
+    expect(accounts.json().map((a: { email: string }) => a.email)).toEqual(["bob@x.com"]);
+  });
+
+  it("gives a deleted user no access to the board", async () => {
+    await createUserRepo(db).create("bob", "another good password");
+    const app = await buildServer({ db, config });
+    const sid = await loggedIn(app, "bob", "another good password");
+    db.prepare("DELETE FROM users WHERE username = 'bob'").run();
+    expect((await app.inject({ url: "/api/accounts", cookies: { sid } })).statusCode).toBe(401);
   });
 
   it("never touches the network when built", async () => {

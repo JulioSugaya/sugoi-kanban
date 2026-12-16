@@ -74,7 +74,7 @@ From the repository root:
 (cd api && npm run user:add -- <username>)
 ```
 
-You are prompted for a password (at least 8 characters). This is the login for the app itself, not a Google password.
+You are prompted for a password (at least 8 characters). This is the login for the app itself, not a Google password. You can add more users: everyone sees and edits the same board, calendars and linked Google accounts.
 
 ## 6. Run
 

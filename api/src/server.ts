@@ -6,7 +6,7 @@ import dotenv from "dotenv";
 import type { Db } from "./db/schema.js";
 import { openDatabase } from "./db/schema.js";
 import { createAccountRepo } from "./db/accounts.js";
-import { createUserRepo } from "./db/users.js";
+import { createFindBoardOwner, createUserRepo } from "./db/users.js";
 import { createGetUserId, SESSION_SECRET_MIN_LENGTH } from "./auth/session.js";
 import { registerAuthRoutes } from "./auth/routes.js";
 import { createGoogleExchange, decodeIdTokenEmail, registerOauthRoutes, type OauthDeps } from "./oauth.js";
@@ -109,7 +109,13 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
 
   const repo = createAccountRepo(db, config.tokenKey);
   const users = createUserRepo(db);
-  const getUserId = createGetUserId(config.sessionSecret);
+  const getSessionUserId = createGetUserId(config.sessionSecret);
+  const findBoardOwner = createFindBoardOwner(db);
+  // Every data route works on the shared board; only the login routes care who is asking.
+  const getUserId: typeof getSessionUserId = (req) => {
+    const id = getSessionUserId(req);
+    return id ? findBoardOwner(id) : undefined;
+  };
   const makeClients =
     deps.makeClients ?? googleClientFactory({ clientId: config.googleClientId, clientSecret: config.googleClientSecret });
 
