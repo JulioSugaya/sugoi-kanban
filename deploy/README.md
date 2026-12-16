@@ -96,7 +96,7 @@ It backs up first, then installs the latest version from GitHub.
 | Works only with the VPN off on a phone | Allow local network access in the VPN app |
 | No device can connect while the Pi uses a VPN | Allow local network access on the Pi too (NordVPN calls it LAN Discovery) |
 | Certificate warning | `docker compose logs caddy`; does `CLOUDFLARE_API_TOKEN` have both permissions from step 1? |
-| "timed out waiting for record" or "expected 1 zone, got 0" in the Caddy log | Add `resolvers 1.1.1.1` below the `dns` line in `Caddyfile`, then `docker compose up -d --build` |
+| "expected 1 zone, got 0" in the Caddy log | Does the token cover this domain? If so, add `resolvers 1.1.1.1` below the `dns` line in `Caddyfile`, then `docker compose up -d --build` |
 | `redirect_uri_mismatch` from Google | The address in step 2 must match exactly |
 | "bind source path does not exist" | A folder from step 4 is missing, or its disk is not mounted |
 

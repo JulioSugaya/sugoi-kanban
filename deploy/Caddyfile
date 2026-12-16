@@ -8,6 +8,10 @@
 	# Proves ownership of the name through DNS, so nothing has to be reachable from the internet.
 	tls {
 		dns cloudflare {env.CLOUDFLARE_API_TOKEN}
+		# A VPN on the Pi can hide the new record from Caddy's own check. Skip that check and wait a minute instead;
+		# Let's Encrypt looks the record up from outside.
+		propagation_delay 60s
+		propagation_timeout -1
 	}
 	encode
 	header {
