@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises, mount } from '@vue/test-utils'
 
@@ -49,8 +49,12 @@ const colorOf = (css: string) => {
 
 beforeEach(() => {
   vi.resetAllMocks()
+  // The board shows tasks due up to today: pin today to the fixtures' due date.
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date(2026, 11, 20, 12, 0))
   setActivePinia(createPinia())
 })
+afterEach(() => vi.useRealTimers())
 
 describe('BoardView', () => {
   it('shows four column headers in order and loads the first calendar', async () => {
@@ -315,6 +319,19 @@ describe('BoardView', () => {
       await cardWith(w, 'Untracked one').trigger('click')
       expect(w.find('[data-testid="edit-form"]').exists()).toBe(false)
     })
+  })
+
+  it('leaves out tasks due later and done tasks from earlier months, also in the counts', async () => {
+    const w = await mountView({
+      cards: [
+        { id: 'F1', accountId: 'a1', title: 'Future one', due: '2026-12-21', column: 'todo', color: '#ff0000', tracked: true },
+        { id: 'N1', accountId: 'a1', title: 'Due now', due: '2026-12-20', column: 'todo', color: '#ff0000', tracked: true },
+        { id: 'D1', accountId: 'a1', title: 'Done in November', column: 'done', completed: '2026-11-15T12:00:00.000Z', color: '#ff0000', tracked: true },
+        { id: 'D2', accountId: 'a1', title: 'Done this month', column: 'done', completed: '2026-12-15T12:00:00.000Z', color: '#ff0000', tracked: true },
+      ],
+    })
+    expect(w.findAll('[data-testid="task-card"]').map((c) => c.find('.title').text())).toEqual(['Due now', 'Done this month'])
+    expect(w.findAll('[data-testid="column-count"]').map((c) => c.text())).toEqual(['1', '0', '0', '1'])
   })
 
   describe('repeat', () => {

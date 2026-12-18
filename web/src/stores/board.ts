@@ -22,17 +22,23 @@ export const useBoardStore = defineStore('board', () => {
   }
 
   async function move(localId: string, column: ColumnId): Promise<void> {
-    const previous = new Map<string, ColumnId>()
+    const previous = new Map<string, { column: ColumnId; completed?: string }>()
+    // The board shows done tasks by when they were finished, so a card moved to Done gets that time at once.
+    const completed = column === 'done' ? new Date().toISOString() : undefined
     for (const c of cards.value) {
       if (c.id === localId) {
-        previous.set(key(c), c.column)
+        previous.set(key(c), { column: c.column, completed: c.completed })
         c.column = column
+        if (completed) c.completed = completed
       }
     }
     const rollback = () => {
       for (const c of cards.value) {
         const was = previous.get(key(c))
-        if (was !== undefined && c.column === column) c.column = was
+        if (was === undefined || c.column !== column) continue
+        c.column = was.column
+        if (was.completed === undefined) delete c.completed
+        else c.completed = was.completed
       }
     }
     try {

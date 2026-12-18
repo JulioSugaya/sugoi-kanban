@@ -68,6 +68,20 @@ describe('board store', () => {
     expect(m.updateTask).toHaveBeenCalledWith('L1', { column: 'doing' })
   })
 
+  it('move() to done records the finish time at once, and rollback takes it away', async () => {
+    m.getBoard.mockResolvedValueOnce({ cards: [card('a1', 'L1')], results: [] })
+    const s = useBoardStore()
+    await s.load('Home')
+    let reject!: (e: Error) => void
+    m.updateTask.mockReturnValueOnce(new Promise((_, r) => (reject = r)))
+    const before = Date.now()
+    const p = s.move('L1', 'done')
+    expect(Date.parse(s.cards[0].completed!)).toBeGreaterThanOrEqual(before)
+    reject(new Error('boom'))
+    await expect(p).rejects.toThrow()
+    expect(s.cards[0].completed).toBeUndefined()
+  })
+
   it('move() keeps the move and stores results on success', async () => {
     const s = useBoardStore()
     s.cards = [card('a', 'L1')]

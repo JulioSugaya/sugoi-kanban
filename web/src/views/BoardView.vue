@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { COLUMNS } from '../../../shared/status'
 import type { BoardCard, ColumnId } from '../api'
 import { COLUMN_LABELS } from '../columns'
+import { onBoard } from '../boardFilter'
 import { displayNames } from '../names'
 import { useBoardStore } from '../stores/board'
 import { useCalendarStore } from '../stores/calendar'
@@ -36,9 +37,12 @@ const draft = ref<TaskDraft>(blank())
 
 const names = computed(() => displayNames(accounts.accounts))
 
-const columns = computed(() =>
-  COLUMNS.map((id) => ({ id, label: COLUMN_LABELS[id], cards: board.cards.filter((c) => c.column === id) })),
-)
+const columns = computed(() => {
+  // Only what needs doing now and what was done this month; the calendar shows the rest.
+  const now = new Date()
+  const shown = board.cards.filter((c) => onBoard(c, now))
+  return COLUMNS.map((id) => ({ id, label: COLUMN_LABELS[id], cards: shown.filter((c) => c.column === id) }))
+})
 
 const failures = computed(() =>
   board.results
