@@ -16,7 +16,11 @@ export const useCalendarStore = defineStore('calendar', () => {
     if (!names.value.includes(selected.value)) selected.value = names.value[0] ?? ''
   }
 
+  /** Counts loadMonth calls; an answer is used only if no later call started meanwhile. */
+  let latest = 0
+
   async function loadMonth(year: number, month: number): Promise<void> {
+    const call = ++latest
     if (!selected.value) {
       days.value = {}
       results.value = []
@@ -24,7 +28,7 @@ export const useCalendarStore = defineStore('calendar', () => {
     }
     const name = selected.value
     const res = await api.getMonth(name, year, month)
-    if (selected.value !== name) return
+    if (call !== latest || selected.value !== name) return
     days.value = res.days
     results.value = res.results
   }

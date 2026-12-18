@@ -19,6 +19,8 @@ const emit = defineEmits<{
   close: []
   /** A write failed; the screen may show the same message outside the panel. */
   error: [message: string]
+  /** A write is starting; the screen clears messages left by an earlier one. */
+  start: []
 }>()
 
 const draft = ref<TaskDraft>({
@@ -57,6 +59,7 @@ async function submit() {
   assigneeMissing.value = !d.assignee
   if (!title || !d.assignee) return
   saving.value = true
+  emit('start')
   try {
     const { results } = await props.update(props.card.id, {
       title,
@@ -66,8 +69,7 @@ async function submit() {
       assignee: d.assignee,
       repeat: d.repeat || null,
     })
-    if (results.length > 0 && !results.some((r) => r.ok)) rejected.value = results.filter((r) => !r.ok)
-    else emit('close')
+    closeUnlessRejected(results)
   } catch {
     fail('That change could not be saved.')
   } finally {
@@ -75,12 +77,19 @@ async function submit() {
   }
 }
 
+/** When every account rejected the write nothing changed, so the panel stays open and names them. */
+function closeUnlessRejected(results: AccountResult[]) {
+  if (results.length > 0 && !results.some((r) => r.ok)) rejected.value = results.filter((r) => !r.ok)
+  else emit('close')
+}
+
 async function deleteTask() {
   if (!window.confirm(`Delete "${draft.value.title}"? It is also deleted from Google Tasks.`)) return
   errorMessage.value = ''
+  rejected.value = []
+  emit('start')
   try {
-    await props.remove(props.card.id)
-    emit('close')
+    closeUnlessRejected((await props.remove(props.card.id)).results)
   } catch {
     fail('That task could not be deleted.')
   }

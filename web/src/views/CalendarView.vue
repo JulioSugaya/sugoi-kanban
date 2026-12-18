@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import * as api from '../api'
-import type { BoardCard, TaskPatch } from '../api'
+import type { AccountResult, BoardCard, TaskPatch } from '../api'
 import { formatDue } from '../dates'
 import { displayNames } from '../names'
 import { useCalendarStore } from '../stores/calendar'
@@ -35,24 +35,24 @@ function openFromList(card: BoardCard) {
   editing.value = card
 }
 
+/** Results of the last save or delete; the month reload does not replace them. */
+const writeResults = ref<AccountResult[]>([])
+
 // Writes go straight to the API; afterwards the month shown is loaded again, so moved tasks land where they belong.
-async function update(localId: string, patch: TaskPatch) {
-  const res = await api.updateTask(localId, patch)
+async function afterWrite(res: { results: AccountResult[] }) {
+  writeResults.value = res.results
   await load()
   return res
 }
 
-async function remove(localId: string) {
-  const res = await api.deleteTask(localId)
-  await load()
-  return res
-}
+const update = async (localId: string, patch: TaskPatch) => afterWrite(await api.updateTask(localId, patch))
+const remove = async (localId: string) => afterWrite(await api.deleteTask(localId))
 
-const failures = computed(() =>
-  calendar.results
-    .filter((r) => !r.ok)
-    .map((r) => `Account ${accounts.accounts.find((a) => a.id === r.accountId)?.email ?? r.accountId} could not be read.`),
-)
+const emailOf = (id: string) => accounts.accounts.find((a) => a.id === id)?.email ?? id
+const failures = computed(() => [
+  ...calendar.results.filter((r) => !r.ok).map((r) => `Account ${emailOf(r.accountId)} could not be read.`),
+  ...writeResults.value.filter((r) => !r.ok).map((r) => `Account ${emailOf(r.accountId)} could not be updated.`),
+])
 
 async function load() {
   loadError.value = false
@@ -133,6 +133,7 @@ onMounted(async () => {
       :update="update"
       :remove="remove"
       @close="editing = null"
+      @start="writeResults = []"
     />
 
     <footer>

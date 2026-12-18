@@ -72,6 +72,15 @@ describe('TaskEditPanel', () => {
     expect(w.emitted('close')).toHaveLength(1)
   })
 
+  it('stays open and names the account when every account rejected the delete', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const { w } = setup({ remove: vi.fn().mockResolvedValue({ results: [{ accountId: 'a1', ok: false, error: 'boom' }] }) })
+    await w.get('[data-testid="edit-delete"]').trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain('Account ann@x.com could not be updated.')
+    expect(w.emitted('close')).toBeUndefined()
+  })
+
   it('requires a title', async () => {
     const { w, update } = setup()
     await w.get('[data-testid="edit-title"]').setValue('  ')

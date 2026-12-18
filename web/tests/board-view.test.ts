@@ -275,6 +275,19 @@ describe('BoardView', () => {
       expect(w.find('[data-testid="edit-form"]').exists()).toBe(true)
     })
 
+    it('clears an earlier error from the footer when a later save works', async () => {
+      m.updateTask.mockRejectedValueOnce(new Error('x')).mockResolvedValueOnce({ results: [{ accountId: 'a1', ok: true }] })
+      const w = await mountView()
+      await cardWith(w, 'Mapped one').trigger('click')
+      await w.get('[data-testid="edit-form"]').trigger('submit')
+      await flushPromises()
+      expect(w.get('[data-testid="board-footer"]').text()).toContain('That change could not be saved.')
+      await w.get('[data-testid="edit-form"]').trigger('submit')
+      await flushPromises()
+      expect(w.find('[data-testid="edit-form"]').exists()).toBe(false)
+      expect(w.get('[data-testid="board-footer"]').text()).not.toContain('That change could not be saved.')
+    })
+
     it('keeps the panel open when the new assignee rejects the task', async () => {
       m.updateTask.mockResolvedValue({ results: [{ accountId: 'a2', ok: false, error: 'boom' }] })
       const w = await mountView()

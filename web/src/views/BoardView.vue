@@ -188,6 +188,7 @@ onMounted(async () => {
       :remove="board.remove"
       @close="editing = null"
       @error="onEditError"
+      @start="actionError = false"
     />
 
     <div v-if="calendar.names.length" class="columns">

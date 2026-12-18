@@ -166,6 +166,19 @@ describe('calendar store', () => {
     expect(Object.keys(s.days)).toEqual(['2026-12-14'])
   })
 
+  it('loadMonth() keeps the month asked for last when an earlier answer arrives late', async () => {
+    const s = useCalendarStore()
+    s.selected = 'Home'
+    let answerApril!: (v: { days: Record<string, never[]>; results: [] }) => void
+    m.getMonth.mockReturnValueOnce(new Promise((r) => (answerApril = r)))
+    m.getMonth.mockResolvedValueOnce({ days: { '2026-05-02': [card('m', '1')] }, results: [] })
+    const april = s.loadMonth(2026, 4)
+    await s.loadMonth(2026, 5)
+    answerApril({ days: { '2026-04-10': [] }, results: [] })
+    await april
+    expect(Object.keys(s.days)).toEqual(['2026-05-02'])
+  })
+
   it('create() does not add to names until the server confirms; it reloads names instead', async () => {
     const s = useCalendarStore()
     s.calendars = [cal('Home')]

@@ -183,6 +183,18 @@ describe('CalendarView', () => {
       expect(w.get('dialog').text()).toContain('Account ann@x.com could not be updated.')
     })
 
+    it('names in the footer the account a save partly failed on, after the reload', async () => {
+      m.updateTask.mockResolvedValue({ results: [{ accountId: 'a2', ok: true }, { accountId: 'a1', ok: false, error: 'boom' }] })
+      const w = await mountView({ days: { '2026-04-10': [tracked('1', 'Rent')] } })
+      await chip(w, 'Rent').trigger('click')
+      await w.get('[data-testid="edit-assignee"]').setValue('a2')
+      await w.get('[data-testid="edit-form"]').trigger('submit')
+      await flushPromises()
+      expect(w.find('[data-testid="edit-form"]').exists()).toBe(false)
+      expect(w.get('footer').text()).toContain('Account ann@x.com could not be updated.')
+      expect(w.get('footer').text()).not.toContain('boom')
+    })
+
     it('deletes after confirmation and reloads the month', async () => {
       m.deleteTask.mockResolvedValue({ results: [{ accountId: 'a1', ok: true }] })
       vi.spyOn(window, 'confirm').mockReturnValue(true)
