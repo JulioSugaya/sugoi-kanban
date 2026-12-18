@@ -26,6 +26,9 @@ let app: FastifyInstance;
 let google: Record<string, Map<string, FakeTask>>;
 let inserts: { account: string; body: FakeTask }[];
 let failInserts: number;
+/** While set, Google list calls wait for it, to hold a board load halfway. */
+let listGate: Promise<void> | undefined;
+let listCalled: () => void;
 let logged: string[];
 
 function makeClients(rt: string): GoogleClients {
@@ -50,7 +53,12 @@ function makeClients(rt: string): GoogleClients {
           return { data: {} };
         },
         get: async ({ task }: { task: string }) => ({ data: store.get(task) }),
-        list: async () => ({ data: { items: [...store.values()] } }),
+        list: async () => {
+          const items = [...store.values()].map((t) => ({ ...t }));
+          listCalled?.();
+          if (listGate) await listGate;
+          return { data: { items } };
+        },
         delete: async ({ task }: { task: string }) => {
           store.delete(task);
           return { data: {} };
@@ -71,6 +79,7 @@ beforeEach(async () => {
   google = {};
   inserts = [];
   failInserts = 0;
+  listGate = undefined;
   logged = [];
   app = Fastify();
   const deps = { repo, db, makeClients, getUserId: () => "u1", logError: (n: string) => logged.push(n) };
@@ -160,6 +169,31 @@ describe("next task of a repeating task", () => {
     tickInGoogle();
     await Promise.all([board(), board(), app.inject({ url: "/api/calendar/month?calendar=Home&year=2026&month=12" })]);
     expect(inserts).toHaveLength(1);
+  });
+
+  it("leaves a task alone that was reopened while a board load was reading Google", async () => {
+    const id = await createRent();
+    await move(id, "done");
+    let open!: () => void;
+    listGate = new Promise((r) => (open = r));
+    const called = new Promise<void>((r) => (listCalled = r));
+    const loading = board();
+    await called;
+    await move(id, "todo");
+    open();
+    await loading;
+    expect(map().get("u1", id)!.column).toBe("todo");
+  });
+
+  it("does not write to the database on a board load when nothing changed", async () => {
+    const id = await createRent();
+    await move(id, "done");
+    await board();
+    const changes = () => (db.prepare("SELECT total_changes() AS n").get() as { n: number }).n;
+    const before = changes();
+    await board();
+    expect(changes()).toBe(before);
+    expect(map().get("u1", id)!.column).toBe("done");
   });
 
   it("is never created for a completed task the app did not create", async () => {

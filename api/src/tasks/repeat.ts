@@ -19,6 +19,15 @@ function nthDate(start: string, k: number, repeat: Repeat): string {
   return first.toISOString().slice(0, 10);
 }
 
+/** Whether `date` (YYYY-MM-DD) is one of the dates of the series that starts at `start`. */
+export function onSeries(start: string, date: string, repeat: Repeat): boolean {
+  for (let k = 0; k <= 10_000; k++) {
+    const d = nthDate(start, k, repeat);
+    if (d >= date) return d === date;
+  }
+  return false;
+}
+
 /**
  * The first date of the series `start`, `start + 1 interval`, ... that is later than `current`. All dates are
  * YYYY-MM-DD. Counting from the series start keeps month ends right (31 Jan, 28 Feb, 31 Mar) and lets a task

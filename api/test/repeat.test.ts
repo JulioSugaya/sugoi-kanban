@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { isRepeat, nextDue, REPEATS } from "../src/tasks/repeat.js";
+import { isRepeat, nextDue, onSeries, REPEATS } from "../src/tasks/repeat.js";
 
 describe("nextDue", () => {
   it("adds a week, also across a year end", () => {
@@ -25,6 +25,17 @@ describe("nextDue", () => {
 
   it("finds the next date of the series after a due date moved by hand", () => {
     expect(nextDue("2026-01-05", "2026-03-20", "month")).toBe("2026-04-05");
+  });
+});
+
+describe("onSeries", () => {
+  it("knows the dates of a series, month ends included", () => {
+    expect(onSeries("2026-01-31", "2026-01-31", "month")).toBe(true);
+    expect(onSeries("2026-01-31", "2026-02-28", "month")).toBe(true);
+    expect(onSeries("2026-01-31", "2026-03-31", "month")).toBe(true);
+    expect(onSeries("2026-01-31", "2026-03-28", "month")).toBe(false);
+    expect(onSeries("2026-12-18", "2027-01-01", "week")).toBe(true);
+    expect(onSeries("2026-12-18", "2026-12-17", "week")).toBe(false);
   });
 });
 

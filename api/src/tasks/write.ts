@@ -4,7 +4,7 @@ import type { Db } from "../db/schema.js";
 import type { GoogleClients } from "../google/client.js";
 import { fanOut, isNotFound, SafeAccountError } from "../google/fanOut.js";
 import { ensureListId, type AccountResult } from "../calendars/api.js";
-import { isRepeat, type Repeat } from "./repeat.js";
+import { isRepeat, onSeries, type Repeat } from "./repeat.js";
 import { createNextTask } from "./next.js";
 import { COLUMN_IDS, createTaskMapRepo, type ColumnId, type TaskMapEntry } from "./taskMap.js";
 
@@ -207,7 +207,11 @@ export async function updateTask(
   const repeat = patch.repeat === undefined ? entry.repeat : patch.repeat === null ? undefined : checkRepeat(patch.repeat);
   const knownDue = body.due !== undefined ? body.due : entry.repeatStart;
   if (repeat && !knownDue) throw new TaskInputError(NEEDS_DUE);
-  const repeatStart = repeat && knownDue ? knownDue.slice(0, 10) : undefined;
+  // The edit form always sends the due date: one that is already a date of the same series keeps its start, so a
+  // series from the 31st still returns to the 31st after its February task was edited.
+  const day = knownDue?.slice(0, 10);
+  const keepsStart = repeat === entry.repeat && entry.repeatStart && day && onSeries(entry.repeatStart, day, repeat!);
+  const repeatStart = repeat && day ? (keepsStart ? entry.repeatStart : day) : undefined;
   const withRepeat = (e: TaskMapEntry): TaskMapEntry => {
     const { repeat: _r, repeatStart: _s, ...rest } = e;
     return repeat && repeatStart ? { ...rest, repeat, repeatStart } : rest;

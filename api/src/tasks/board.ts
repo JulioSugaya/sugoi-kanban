@@ -43,14 +43,27 @@ function listIdsFor(db: Db, uid: string, calendar: string): Record<string, strin
 }
 
 /** Reverse index for one calendar: `${accountId}\0${googleTaskId}` -> mapped entry. */
-function mappedIndex(db: Db, uid: string, calendar: string): Map<string, { localId: string; column: ColumnId; repeat?: Repeat }> {
+interface Mapped {
+  localId: string;
+  column: ColumnId;
+  repeat?: Repeat;
+  /** True once the next task of a repeating one was created or is being created. */
+  hasNext: boolean;
+}
+
+function mappedIndex(db: Db, uid: string, calendar: string): Map<string, Mapped> {
   const rows = db
-    .prepare('SELECT local_id, "column", google_ids_json, repeat FROM task_map WHERE user_id = ? AND calendar = ?')
-    .all(uid, calendar) as { local_id: string; column: string; google_ids_json: string; repeat: string | null }[];
-  const idx = new Map<string, { localId: string; column: ColumnId; repeat?: Repeat }>();
+    .prepare('SELECT local_id, "column", google_ids_json, repeat, next_id FROM task_map WHERE user_id = ? AND calendar = ?')
+    .all(uid, calendar) as { local_id: string; column: string; google_ids_json: string; repeat: string | null; next_id: string | null }[];
+  const idx = new Map<string, Mapped>();
   for (const r of rows) {
     const ids = JSON.parse(r.google_ids_json) as Record<string, string>;
-    const entry = { localId: r.local_id, column: r.column as ColumnId, ...(isRepeat(r.repeat) ? { repeat: r.repeat } : {}) };
+    const entry: Mapped = {
+      localId: r.local_id,
+      column: r.column as ColumnId,
+      ...(isRepeat(r.repeat) ? { repeat: r.repeat } : {}),
+      hasNext: r.next_id !== null,
+    };
     for (const [acct, gid] of Object.entries(ids)) idx.set(`${acct}\u0000${gid}`, entry);
   }
   return idx;
@@ -67,8 +80,8 @@ async function fetchAccountCards(
   tasklist: string,
   index: ReturnType<typeof mappedIndex>,
   deps: BoardDeps,
-  /** Receives the app's tasks that Google reports as completed. */
-  finished: (DoneTask & { localId: string })[],
+  /** Receives the app's tasks that Google reports as completed and that still need something done. */
+  finished: Finished[],
 ): Promise<BoardCard[]> {
   const rt = await deps.repo.getRefreshToken(uid, a.id);
   return withGoogle(deps.makeClients(rt), async (c) => {
@@ -85,8 +98,16 @@ async function fetchAccountCards(
       for (const t of res.data?.items ?? []) {
         if (!t.id) continue;
         const mapped = index.get(`${a.id}\u0000${t.id}`);
-        if (mapped && t.status === "completed") {
-          finished.push({ localId: mapped.localId, accountId: a.id, title: t.title ?? "", notes: t.notes ?? undefined, due: t.due ?? "" });
+        // Only what still needs doing: showing it as done, or creating the next task. Old done tasks cost nothing.
+        if (mapped && t.status === "completed" && (mapped.column !== "done" || (mapped.repeat && !mapped.hasNext))) {
+          finished.push({
+            localId: mapped.localId,
+            readColumn: mapped.column,
+            accountId: a.id,
+            title: t.title ?? "",
+            notes: t.notes ?? undefined,
+            due: t.due ?? "",
+          });
         }
         // Fallback only when the task has no taskMap entry.
         const column: ColumnId = mapped ? mapped.column : t.status === "completed" ? "done" : "todo";
@@ -118,7 +139,7 @@ export async function listBoard(
   const accounts = await deps.repo.list(uid);
   const listIds = listIdsFor(deps.db, uid, calendar) ?? {};
   const index = mappedIndex(deps.db, uid, calendar);
-  const finished: (DoneTask & { localId: string })[] = [];
+  const finished: Finished[] = [];
 
   const results: AccountResult[] = new Array(accounts.length);
   const jobs: { i: number; promise: Promise<BoardCard[]> }[] = [];
@@ -160,15 +181,21 @@ export async function listBoard(
   return { cards, results };
 }
 
+/** An app task that Google reports as completed, with the column the app had for it when Google was read. */
+type Finished = DoneTask & { localId: string; readColumn: ColumnId };
+
 /**
  * Tasks ticked off outside the app (for example in the Google Tasks app): shows them as done, records that, and
  * creates the next task of a repeating one. Its cards are added to `cards`.
  */
-async function applyFinished(uid: string, finished: (DoneTask & { localId: string })[], cards: BoardCard[], deps: BoardDeps): Promise<void> {
+async function applyFinished(uid: string, finished: Finished[], cards: BoardCard[], deps: BoardDeps): Promise<void> {
   const map = createTaskMapRepo(deps.db);
   for (const f of finished) {
-    map.mutate(uid, f.localId, (e) => (e.column === "done" ? e : { ...e, column: "done" }));
-    for (const c of cards) if (c.id === f.localId) c.column = "done";
+    if (f.readColumn !== "done") {
+      // Only if the task is still where it was when Google was read: someone may have moved it since.
+      map.mutate(uid, f.localId, (e) => (e.column === f.readColumn ? { ...e, column: "done" } : e));
+      for (const c of cards) if (c.id === f.localId) c.column = "done";
+    }
     if (!f.due) continue;
     const next = await createNextTask(uid, f.localId, f, deps);
     if (next) cards.push(next);

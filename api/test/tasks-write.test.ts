@@ -552,6 +552,14 @@ describe("repeating tasks", () => {
     expect(map().get("u1", "t1")).toMatchObject({ repeat: "month", repeatStart: "2027-01-10" });
   });
 
+  it("keeps the series start when an edit sends the due date the task already has", async () => {
+    map().put("u1", { localId: "t1", calendar: "Home", column: "todo", googleIds: { a1: "g1" }, repeat: "month", repeatStart: "2026-01-31" });
+    await send({ title: "Rent (fixed typo)", due: "2026-02-28", repeat: "month" });
+    expect(map().get("u1", "t1")).toMatchObject({ repeat: "month", repeatStart: "2026-01-31" });
+    await send({ repeat: "week", due: "2026-02-28" });
+    expect(map().get("u1", "t1")).toMatchObject({ repeat: "week", repeatStart: "2026-02-28" });
+  });
+
   it("repeat null stops the series without a Google call", async () => {
     repeating();
     expect((await send({ repeat: null })).statusCode).toBe(200);
