@@ -2,6 +2,7 @@ import type { AccountResult, AccountSummary, BoardCard, CalendarSummary, ColumnI
 import { request } from './client'
 
 export type { AccountResult, AccountSummary, BoardCard, CalendarSummary, ColumnId }
+export type Repeat = NonNullable<BoardCard['repeat']>
 
 export interface NewTaskInput {
   calendar: string
@@ -11,6 +12,8 @@ export interface NewTaskInput {
   column: ColumnId
   /** Account id. */
   assignee: string
+  /** Needs a due date. */
+  repeat?: Repeat
 }
 
 export interface TaskPatch {
@@ -20,6 +23,8 @@ export interface TaskPatch {
   column?: ColumnId
   /** Account id; another one moves the task, which needs title, description and due as well. */
   assignee?: string
+  /** null stops a repeating task. */
+  repeat?: Repeat | null
 }
 
 const json = (body: unknown) => JSON.stringify(body)

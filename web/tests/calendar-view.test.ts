@@ -97,6 +97,11 @@ describe('CalendarView', () => {
     expect(chips[0].text()).toContain('Task 1')
   })
 
+  it('starts the chip of a repeating task with ↻', async () => {
+    const w = await mountView({ days: { '2026-04-10': [{ ...card('1', 'a1', '#ff0000'), repeat: 'month' }, card('2', 'a1', '#ff0000')] } })
+    expect(w.findAll('[data-testid="chip"]').map((c) => c.text())).toEqual(['↻ Task 1', 'Task 2'])
+  })
+
   it('marks only finished tasks as done', async () => {
     const done = { ...card('1', 'a1', '#ff0000'), column: 'done' }
     const w = await mountView({ days: { '2026-04-10': [done, card('2', 'a1', '#ff0000')] } })

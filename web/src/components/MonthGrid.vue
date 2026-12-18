@@ -49,7 +49,7 @@ const cells = computed(() => {
             data-testid="chip"
             :title="card.title"
             :style="{ backgroundColor: card.color, color: readableText(card.color) }"
-          >{{ card.title }}</div>
+          >{{ card.repeat ? `↻ ${card.title}` : card.title }}</div>
           <div v-if="c.cards.length > MAX_CHIPS" class="more">+{{ c.cards.length - MAX_CHIPS }} more</div>
         </div>
       </template>

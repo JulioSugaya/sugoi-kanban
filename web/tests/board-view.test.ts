@@ -32,10 +32,10 @@ const cards = [
   { id: 'g-9', accountId: 'a1', title: 'Untracked one', column: 'doing', color: '#ff0000' },
 ]
 
-async function mountView(opts: { names?: string[]; results?: any[] } = {}) {
+async function mountView(opts: { names?: string[]; results?: any[]; cards?: any[] } = {}) {
   m.listAccounts.mockResolvedValue(structuredClone(accounts))
   m.listCalendars.mockResolvedValue((opts.names ?? ['Home', 'Work']).map((name) => ({ name, color: '#123456' })))
-  m.getBoard.mockResolvedValue({ cards: structuredClone(cards) as any, results: opts.results ?? [] })
+  m.getBoard.mockResolvedValue({ cards: structuredClone(opts.cards ?? cards) as any, results: opts.results ?? [] })
   const w = mount(BoardView, { global: { stubs: { RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } } } })
   await flushPromises()
   return w
@@ -253,6 +253,7 @@ describe('BoardView', () => {
         due: '2026-12-31',
         column: 'done',
         assignee: 'a2',
+        repeat: null,
       })
       expect(m.getBoard).toHaveBeenCalledWith('Home')
       expect(w.find('[data-testid="edit-form"]').exists()).toBe(false)
@@ -313,6 +314,58 @@ describe('BoardView', () => {
       const w = await mountView()
       await cardWith(w, 'Untracked one').trigger('click')
       expect(w.find('[data-testid="edit-form"]').exists()).toBe(false)
+    })
+  })
+
+  describe('repeat', () => {
+    const repeating = { id: 'R1', accountId: 'a1', title: 'Rent', due: '2026-12-18', column: 'todo', color: '#ff0000', tracked: true, repeat: 'week' }
+    const select = (w: Awaited<ReturnType<typeof mountView>>, prefix: string) => w.get(`select[data-testid="${prefix}-repeat"]`)
+
+    it('offers the four choices and is off until the task has a due date', async () => {
+      const w = await mountView()
+      await w.get('[data-testid="new-task"]').trigger('click')
+      expect(select(w, 'new').findAll('option').map((o) => o.text())).toEqual(['Does not repeat', 'Every week', 'Every month', 'Every year'])
+      expect((select(w, 'new').element as HTMLSelectElement).disabled).toBe(true)
+      await w.get('input[data-testid="new-due"]').setValue('2026-12-18')
+      expect((select(w, 'new').element as HTMLSelectElement).disabled).toBe(false)
+    })
+
+    it('sends the repeat with a new task', async () => {
+      const w = await mountView()
+      const spy = vi.spyOn(useBoardStore(), 'create').mockResolvedValue()
+      await w.get('[data-testid="new-task"]').trigger('click')
+      await w.get('input[data-testid="new-title"]').setValue('Rent')
+      await w.get('input[data-testid="new-due"]').setValue('2026-12-18')
+      await select(w, 'new').setValue('month')
+      await w.get('form').trigger('submit')
+      expect(spy).toHaveBeenCalledWith({ title: 'Rent', due: '2026-12-18', column: 'todo', assignee: 'a1', repeat: 'month' })
+    })
+
+    it('goes back to "Does not repeat" when the due date is cleared', async () => {
+      const w = await mountView()
+      await w.get('[data-testid="new-task"]').trigger('click')
+      await w.get('input[data-testid="new-due"]').setValue('2026-12-18')
+      await select(w, 'new').setValue('year')
+      await w.get('input[data-testid="new-due"]').setValue('')
+      expect((select(w, 'new').element as HTMLSelectElement).value).toBe('')
+    })
+
+    it('shows the repeat when editing and sends null to stop it', async () => {
+      m.updateTask.mockResolvedValue({ results: [{ accountId: 'a1', ok: true }] })
+      const w = await mountView({ cards: [repeating] })
+      await w.get('[data-testid="task-card"]').trigger('click')
+      expect((select(w, 'edit').element as HTMLSelectElement).value).toBe('week')
+      await select(w, 'edit').setValue('')
+      await w.get('[data-testid="edit-form"]').trigger('submit')
+      await flushPromises()
+      expect(m.updateTask).toHaveBeenCalledWith('R1', expect.objectContaining({ due: '2026-12-18', repeat: null }))
+    })
+
+    it('marks a repeating card with how often it repeats', async () => {
+      const w = await mountView({ cards: [repeating, { ...repeating, id: 'R2', repeat: undefined }] })
+      const marks = w.findAll('[data-testid="repeat-mark"]')
+      expect(marks).toHaveLength(1)
+      expect(marks[0].attributes('title')).toBe('Repeats every week')
     })
   })
 })

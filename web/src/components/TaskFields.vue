@@ -1,5 +1,5 @@
 <script lang="ts">
-import type { ColumnId } from '../api'
+import type { ColumnId, Repeat } from '../api'
 
 /** What the add and edit forms edit. `due` is YYYY-MM-DD or empty; `assignee` is an account id. */
 export interface TaskDraft {
@@ -8,16 +8,34 @@ export interface TaskDraft {
   due: string
   column: ColumnId
   assignee: string
+  /** Empty when the task does not repeat. */
+  repeat: '' | Repeat
+}
+
+export const REPEAT_LABELS: Record<'' | Repeat, string> = {
+  '': 'Does not repeat',
+  week: 'Every week',
+  month: 'Every month',
+  year: 'Every year',
 }
 </script>
 
 <script setup lang="ts">
+import { watch } from 'vue'
 import { COLUMNS } from '../../../shared/status'
 import { COLUMN_LABELS } from '../columns'
 
 /** The fields shared by both forms; `prefix` names the test hooks. */
 defineProps<{ prefix: 'new' | 'edit'; names: Record<string, string>; titleMissing: boolean; assigneeMissing: boolean }>()
 const draft = defineModel<TaskDraft>({ required: true })
+
+// A repeat counts from the due date, so it goes when the due date goes.
+watch(
+  () => draft.value.due,
+  (due) => {
+    if (!due) draft.value.repeat = ''
+  },
+)
 </script>
 
 <template>
@@ -35,6 +53,12 @@ const draft = defineModel<TaskDraft>({ required: true })
   </label>
   <span v-if="assigneeMissing" role="alert">Choose an assignee. If the list is empty, add an account first.</span>
   <label>Due date <input v-model="draft.due" :data-testid="`${prefix}-due`" type="date" /></label>
+  <label>
+    Repeat
+    <select v-model="draft.repeat" :data-testid="`${prefix}-repeat`" :disabled="!draft.due">
+      <option v-for="(label, value) in REPEAT_LABELS" :key="value" :value="value">{{ label }}</option>
+    </select>
+  </label>
   <label>
     Status
     <select v-model="draft.column" :data-testid="`${prefix}-column`">

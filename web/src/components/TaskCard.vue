@@ -42,6 +42,7 @@ function onDragStart(ev: DragEvent) {
         :style="{ backgroundColor: card.color, color: readableText(card.color) }"
       >{{ assignee }}</span>
       <span v-if="card.due" class="due">{{ formatDue(card.due) }}</span>
+      <span v-if="card.repeat" class="repeat" data-testid="repeat-mark" :title="`Repeats every ${card.repeat}`">↻</span>
       <small v-if="!card.tracked" class="not-editable">not editable</small>
     </div>
   </article>

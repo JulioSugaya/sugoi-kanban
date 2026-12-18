@@ -30,7 +30,7 @@ const assigneeMissing = ref(false)
 
 const editing = ref<(TaskDraft & { id: string }) | null>(null)
 const adding = ref(false)
-const blank = (): TaskDraft => ({ title: '', description: '', due: '', column: 'todo', assignee: '' })
+const blank = (): TaskDraft => ({ title: '', description: '', due: '', column: 'todo', assignee: '', repeat: '' })
 /** Kept while the dialog is closed, so closing it by accident loses nothing. */
 const draft = ref<TaskDraft>(blank())
 
@@ -89,6 +89,7 @@ function openEdit(card: BoardCard) {
     due: (card.due ?? '').slice(0, 10),
     column: card.column,
     assignee: card.accountId,
+    repeat: card.repeat ?? '',
   }
 }
 
@@ -124,7 +125,14 @@ async function submitEdit() {
   const e = editing.value
   if (!e) return
   const saved = await save(e, (title) =>
-    board.update(e.id, { title, description: e.description, due: e.due || null, column: e.column, assignee: e.assignee }),
+    board.update(e.id, {
+      title,
+      description: e.description,
+      due: e.due || null,
+      column: e.column,
+      assignee: e.assignee,
+      repeat: e.repeat || null,
+    }),
   )
   // Another card may have been opened meanwhile.
   if (saved && editing.value === e) editing.value = null
@@ -139,6 +147,7 @@ async function submit() {
       ...(d.due ? { due: d.due } : {}),
       column: d.column,
       assignee: d.assignee,
+      ...(d.repeat && d.due ? { repeat: d.repeat } : {}),
     }),
   )
   if (!saved) return
