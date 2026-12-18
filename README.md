@@ -2,7 +2,7 @@
 
 A Kanban board (To do, Doing, Blocked, Done) and merged month calendar over the Google Tasks of several Google accounts. A Fastify API with SQLite (`api/`) serves a Vue 3 app (`web/`).
 
-The board shows what needs doing now: unfinished tasks due today or earlier (or without a due date), and tasks finished this month. The calendar shows everything. A task with a due date can repeat every week, month or year: when it is done, in the app or in Google Tasks, the app creates the next one, due on the next date of the series. Google Tasks cannot share its own repeat setting with other apps, so the app keeps the rule; tasks created directly in Google do not repeat.
+The board shows what needs doing now: unfinished tasks due today or earlier (or without a due date), and tasks finished this month. The calendar shows everything, and any task the app created can be opened there to edit or delete it; on a busy day, "+N more" lists all of that day's tasks. A task with a due date can repeat every week, month or year: when it is done, in the app or in Google Tasks, the app creates the next one, due on the next date of the series. Google Tasks cannot share its own repeat setting with other apps, so the app keeps the rule; tasks created directly in Google do not repeat.
 
 This guide covers local development on macOS. To run the app on a Raspberry Pi, see [deploy/README.md](deploy/README.md).
 
