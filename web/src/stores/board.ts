@@ -61,18 +61,19 @@ export const useBoardStore = defineStore('board', () => {
   }
 
   /** Reloads after a write but keeps the write's per-account results, like create(). */
-  async function reloadKeeping(res: { results: AccountResult[] }): Promise<void> {
+  async function reloadKeeping(res: { results: AccountResult[] }): Promise<{ results: AccountResult[] }> {
     results.value = res.results
     await load(calendar.value)
     results.value = res.results
+    return res
   }
 
-  async function update(localId: string, patch: api.TaskPatch): Promise<void> {
-    await reloadKeeping(await api.updateTask(localId, patch))
+  async function update(localId: string, patch: api.TaskPatch): Promise<{ results: AccountResult[] }> {
+    return reloadKeeping(await api.updateTask(localId, patch))
   }
 
-  async function remove(localId: string): Promise<void> {
-    await reloadKeeping(await api.deleteTask(localId))
+  async function remove(localId: string): Promise<{ results: AccountResult[] }> {
+    return reloadKeeping(await api.deleteTask(localId))
   }
 
   return { cards, calendar, results, load, move, create, update, remove }

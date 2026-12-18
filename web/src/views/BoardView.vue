@@ -12,6 +12,7 @@ import CalendarPicker from '../components/CalendarPicker.vue'
 import BoardColumn from '../components/BoardColumn.vue'
 import ModalDialog from '../components/ModalDialog.vue'
 import TaskFields, { type TaskDraft } from '../components/TaskFields.vue'
+import TaskEditPanel from '../components/TaskEditPanel.vue'
 
 const board = useBoardStore()
 const calendar = useCalendarStore()
@@ -29,7 +30,7 @@ const rejected = ref(false)
 const titleMissing = ref(false)
 const assigneeMissing = ref(false)
 
-const editing = ref<(TaskDraft & { id: string }) | null>(null)
+const editing = ref<BoardCard | null>(null)
 const adding = ref(false)
 const blank = (): TaskDraft => ({ title: '', description: '', due: '', column: 'todo', assignee: '', repeat: '' })
 /** Kept while the dialog is closed, so closing it by accident loses nothing. */
@@ -86,15 +87,12 @@ function resetMessages() {
 
 function openEdit(card: BoardCard) {
   resetMessages()
-  editing.value = {
-    id: card.id,
-    title: card.title,
-    description: card.description ?? '',
-    due: (card.due ?? '').slice(0, 10),
-    column: card.column,
-    assignee: card.accountId,
-    repeat: card.repeat ?? '',
-  }
+  editing.value = card
+}
+
+function onEditError(message: string) {
+  actionMessage.value = message
+  actionError.value = true
 }
 
 function openAdd() {
@@ -125,23 +123,6 @@ async function save(d: TaskDraft, write: (title: string) => Promise<void>): Prom
   }
 }
 
-async function submitEdit() {
-  const e = editing.value
-  if (!e) return
-  const saved = await save(e, (title) =>
-    board.update(e.id, {
-      title,
-      description: e.description,
-      due: e.due || null,
-      column: e.column,
-      assignee: e.assignee,
-      repeat: e.repeat || null,
-    }),
-  )
-  // Another card may have been opened meanwhile.
-  if (saved && editing.value === e) editing.value = null
-}
-
 async function submit() {
   const d = draft.value
   const saved = await save(d, (title) =>
@@ -157,20 +138,6 @@ async function submit() {
   if (!saved) return
   adding.value = false
   draft.value = blank()
-}
-
-async function deleteEditing() {
-  const e = editing.value
-  if (!e) return
-  if (!window.confirm(`Delete "${e.title}"? It is also deleted from Google Tasks.`)) return
-  actionError.value = false
-  actionMessage.value = 'That task could not be deleted.'
-  try {
-    await board.remove(e.id)
-    editing.value = null
-  } catch {
-    actionError.value = true
-  }
 }
 
 onMounted(async () => {
@@ -211,26 +178,17 @@ onMounted(async () => {
       </form>
     </ModalDialog>
 
-    <ModalDialog v-if="editing" title="Edit task" side @close="editing = null">
-      <form data-testid="edit-form" class="stacked" @submit.prevent="submitEdit">
-        <TaskFields
-          v-model="editing"
-          prefix="edit"
-          :names="names"
-          :title-missing="titleMissing"
-          :assignee-missing="assigneeMissing"
-        />
-        <p v-if="actionError" role="alert">{{ actionMessage }}</p>
-        <template v-if="rejected">
-          <p v-for="f in failures" :key="f" role="alert">{{ f }}</p>
-        </template>
-        <div class="actions">
-          <button type="submit" :disabled="saving">Save</button>
-          <button type="button" data-testid="edit-cancel" @click="editing = null">Cancel</button>
-          <button type="button" class="danger" data-testid="edit-delete" @click="deleteEditing">Delete</button>
-        </div>
-      </form>
-    </ModalDialog>
+    <TaskEditPanel
+      v-if="editing"
+      :key="`${editing.accountId}\u0000${editing.id}`"
+      :card="editing"
+      :names="names"
+      :accounts="accounts.accounts"
+      :update="board.update"
+      :remove="board.remove"
+      @close="editing = null"
+      @error="onEditError"
+    />
 
     <div v-if="calendar.names.length" class="columns">
       <BoardColumn
