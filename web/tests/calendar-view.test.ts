@@ -6,6 +6,8 @@ vi.mock('../src/api', () => ({
   listAccounts: vi.fn(),
   listCalendars: vi.fn(),
   getMonth: vi.fn(),
+  updateTask: vi.fn(),
+  deleteTask: vi.fn(),
 }))
 
 import * as api from '../src/api'
@@ -141,5 +143,82 @@ describe('CalendarView', () => {
     expect(w.text()).toContain('Account ann@x.com could not be read.')
     expect(w.text()).not.toContain('SECRET RAW')
     expect(w.text()).not.toContain('bob@x.com could not')
+  })
+
+  describe('editing', () => {
+    const tracked = (id: string, title = `Task ${id}`) => ({ ...card(id, 'a1', '#ff0000', title), tracked: true })
+    const chip = (w: Awaited<ReturnType<typeof mountView>>, title: string) =>
+      w.findAll('[data-testid="chip"]').find((c) => c.text().includes(title))!
+
+    it('opens the edit panel from a chip, but not for a task created in Google', async () => {
+      const w = await mountView({ days: { '2026-04-10': [tracked('1', 'Rent'), card('2', 'a1', '#ff0000', 'From Google')] } })
+      expect(chip(w, 'Rent').element.tagName).toBe('BUTTON')
+      expect(chip(w, 'From Google').element.tagName).not.toBe('BUTTON')
+      await chip(w, 'From Google').trigger('click')
+      expect(w.find('[data-testid="edit-form"]').exists()).toBe(false)
+      await chip(w, 'Rent').trigger('click')
+      expect((w.get('[data-testid="edit-title"]').element as HTMLInputElement).value).toBe('Rent')
+      expect((w.get('[data-testid="edit-due"]').element as HTMLInputElement).value).toBe('2026-04-10')
+    })
+
+    it('saves, reloads the month shown and closes', async () => {
+      m.updateTask.mockResolvedValue({ results: [{ accountId: 'a1', ok: true }] })
+      const w = await mountView({ days: { '2026-04-10': [tracked('1', 'Rent')] } })
+      await chip(w, 'Rent').trigger('click')
+      await w.get('[data-testid="edit-due"]').setValue('2026-05-02')
+      m.getMonth.mockClear()
+      await w.get('[data-testid="edit-form"]').trigger('submit')
+      await flushPromises()
+      expect(m.updateTask).toHaveBeenCalledWith('1', expect.objectContaining({ title: 'Rent', due: '2026-05-02' }))
+      expect(m.getMonth).toHaveBeenCalledWith('Home', 2026, 4)
+      expect(w.find('[data-testid="edit-form"]').exists()).toBe(false)
+    })
+
+    it('stays open with the account failure when every account rejected the save', async () => {
+      m.updateTask.mockResolvedValue({ results: [{ accountId: 'a1', ok: false, error: 'boom' }] })
+      const w = await mountView({ days: { '2026-04-10': [tracked('1', 'Rent')] } })
+      await chip(w, 'Rent').trigger('click')
+      await w.get('[data-testid="edit-form"]').trigger('submit')
+      await flushPromises()
+      expect(w.get('dialog').text()).toContain('Account ann@x.com could not be updated.')
+    })
+
+    it('deletes after confirmation and reloads the month', async () => {
+      m.deleteTask.mockResolvedValue({ results: [{ accountId: 'a1', ok: true }] })
+      vi.spyOn(window, 'confirm').mockReturnValue(true)
+      const w = await mountView({ days: { '2026-04-10': [tracked('1', 'Rent')] } })
+      await chip(w, 'Rent').trigger('click')
+      m.getMonth.mockClear()
+      await w.get('[data-testid="edit-delete"]').trigger('click')
+      await flushPromises()
+      expect(m.deleteTask).toHaveBeenCalledWith('1')
+      expect(m.getMonth).toHaveBeenCalledWith('Home', 2026, 4)
+      expect(w.find('[data-testid="edit-form"]').exists()).toBe(false)
+    })
+
+    it('lists every task of a busy day under "+N more" and opens the one chosen', async () => {
+      const five = [1, 2, 3, 4, 5].map((i) => tracked(String(i)))
+      five[4] = { ...card('5', 'a1', '#ff0000'), tracked: undefined } as never
+      const w = await mountView({ days: { '2026-04-10': five } })
+      await w.get('[data-testid="more"]').trigger('click')
+      const items = w.get('[data-testid="day-list"]').findAll('[data-testid="day-task"]')
+      expect(items.map((i) => i.text())).toEqual(['Task 1', 'Task 2', 'Task 3', 'Task 4', 'Task 5'])
+      expect((items[4].element as HTMLButtonElement).disabled).toBe(true)
+      await items[3].trigger('click')
+      expect(w.find('[data-testid="day-list"]').exists()).toBe(false)
+      expect((w.get('[data-testid="edit-title"]').element as HTMLInputElement).value).toBe('Task 4')
+    })
+
+    it('reloads the month now shown after moving months with the panel open', async () => {
+      m.updateTask.mockResolvedValue({ results: [{ accountId: 'a1', ok: true }] })
+      const w = await mountView({ days: { '2026-04-10': [tracked('1', 'Rent')] } })
+      await chip(w, 'Rent').trigger('click')
+      await w.get('[data-testid="next-month"]').trigger('click')
+      await flushPromises()
+      m.getMonth.mockClear()
+      await w.get('[data-testid="edit-form"]').trigger('submit')
+      await flushPromises()
+      expect(m.getMonth).toHaveBeenCalledWith('Home', 2026, 5)
+    })
   })
 })

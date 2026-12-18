@@ -4,6 +4,14 @@ import type { BoardCard } from '../api'
 import { readableText } from '../colors'
 
 const props = defineProps<{ year: number; month: number; days: Record<string, BoardCard[]>; color: string }>()
+const emit = defineEmits<{
+  /** A task the app can edit was chosen. */
+  select: [card: BoardCard]
+  /** "+N more" of a day (YYYY-MM-DD) was chosen. */
+  more: [date: string]
+}>()
+
+const label = (card: BoardCard) => (card.repeat ? `↻ ${card.title}` : card.title)
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const MAX_CHIPS = 3
@@ -41,16 +49,34 @@ const cells = computed(() => {
       <template v-if="c.day">
         <span class="num">{{ c.day }}</span>
         <div :data-testid="`day-${c.date}`">
-          <div
-            v-for="card in c.cards.slice(0, MAX_CHIPS)"
-            :key="`${card.accountId}:${card.id}`"
-            class="chip"
-            :class="{ done: card.column === 'done' }"
-            data-testid="chip"
-            :title="card.title"
-            :style="{ backgroundColor: card.color, color: readableText(card.color) }"
-          >{{ card.repeat ? `↻ ${card.title}` : card.title }}</div>
-          <div v-if="c.cards.length > MAX_CHIPS" class="more">+{{ c.cards.length - MAX_CHIPS }} more</div>
+          <template v-for="card in c.cards.slice(0, MAX_CHIPS)" :key="`${card.accountId}:${card.id}`">
+            <!-- Only tasks the app created can be edited; the others are shown but do not open. -->
+            <button
+              v-if="card.tracked"
+              type="button"
+              class="chip"
+              :class="{ done: card.column === 'done' }"
+              data-testid="chip"
+              :title="card.title"
+              :style="{ backgroundColor: card.color, color: readableText(card.color) }"
+              @click="emit('select', card)"
+            >{{ label(card) }}</button>
+            <div
+              v-else
+              class="chip"
+              :class="{ done: card.column === 'done' }"
+              data-testid="chip"
+              :title="card.title"
+              :style="{ backgroundColor: card.color, color: readableText(card.color) }"
+            >{{ label(card) }}</div>
+          </template>
+          <button
+            v-if="c.cards.length > MAX_CHIPS"
+            type="button"
+            class="more"
+            data-testid="more"
+            @click="emit('more', c.date)"
+          >+{{ c.cards.length - MAX_CHIPS }} more</button>
         </div>
       </template>
     </div>
