@@ -87,7 +87,8 @@ To restore: `docker compose stop api`, copy a backup over `sugoi.db` as in step 
 
     ./update.sh
 
-It backs up first, then installs the latest version from GitHub.
+It backs up first, then installs the latest version from GitHub. The database upgrades itself when the new version starts; there is
+nothing to migrate by hand.
 
 ## When something is wrong
 
