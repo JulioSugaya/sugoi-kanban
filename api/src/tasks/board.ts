@@ -3,6 +3,7 @@ import type { Db } from "../db/schema.js";
 import type { AccountResult } from "../calendars/api.js";
 import { InvalidGrantError, withGoogle, type GoogleClients } from "../google/client.js";
 import type { ColumnId } from "./taskMap.js";
+import { isRepeat, type Repeat } from "./repeat.js";
 
 // Mirrors BoardCard in shared/types.ts (api/tsconfig rootDir is src/, so shared/ is not imported here).
 export interface BoardCard {
@@ -14,6 +15,8 @@ export interface BoardCard {
   column: ColumnId;
   color: string;
   tracked?: boolean;
+  repeat?: Repeat;
+  completed?: string;
 }
 
 export interface BoardDeps {
@@ -38,14 +41,15 @@ function listIdsFor(db: Db, uid: string, calendar: string): Record<string, strin
 }
 
 /** Reverse index for one calendar: `${accountId}\0${googleTaskId}` -> mapped entry. */
-function mappedIndex(db: Db, uid: string, calendar: string): Map<string, { localId: string; column: ColumnId }> {
+function mappedIndex(db: Db, uid: string, calendar: string): Map<string, { localId: string; column: ColumnId; repeat?: Repeat }> {
   const rows = db
-    .prepare('SELECT local_id, "column", google_ids_json FROM task_map WHERE user_id = ? AND calendar = ?')
-    .all(uid, calendar) as { local_id: string; column: string; google_ids_json: string }[];
-  const idx = new Map<string, { localId: string; column: ColumnId }>();
+    .prepare('SELECT local_id, "column", google_ids_json, repeat FROM task_map WHERE user_id = ? AND calendar = ?')
+    .all(uid, calendar) as { local_id: string; column: string; google_ids_json: string; repeat: string | null }[];
+  const idx = new Map<string, { localId: string; column: ColumnId; repeat?: Repeat }>();
   for (const r of rows) {
     const ids = JSON.parse(r.google_ids_json) as Record<string, string>;
-    for (const [acct, gid] of Object.entries(ids)) idx.set(`${acct}\u0000${gid}`, { localId: r.local_id, column: r.column as ColumnId });
+    const entry = { localId: r.local_id, column: r.column as ColumnId, ...(isRepeat(r.repeat) ? { repeat: r.repeat } : {}) };
+    for (const [acct, gid] of Object.entries(ids)) idx.set(`${acct}\u0000${gid}`, entry);
   }
   return idx;
 }
@@ -88,6 +92,8 @@ async function fetchAccountCards(
           column,
           color: a.color,
           ...(mapped ? { tracked: true } : {}),
+          ...(mapped?.repeat ? { repeat: mapped.repeat } : {}),
+          ...(t.status === "completed" && t.completed ? { completed: t.completed } : {}),
         });
       }
       pageToken = res.data?.nextPageToken ?? undefined;

@@ -86,6 +86,16 @@ describe("GET /api/board", () => {
     expect(body.cards.every((c: { tracked?: boolean }) => c.tracked === true)).toBe(true);
   });
 
+  it("tells which tasks repeat and when a task was finished", async () => {
+    createTaskMapRepo(db).put("u1", { localId: "loc1", calendar: "Home", column: "todo", googleIds: { a1: "g-a1" }, repeat: "week", repeatStart: "2026-12-20" });
+    behaviors.a2 = async () => ({ data: { items: [{ id: "x", title: "Done one", status: "completed", completed: "2026-12-10T08:00:00.000Z" }] } });
+    const body = (await get()).json();
+    expect(body.cards.find((c: { accountId: string }) => c.accountId === "a1")).toMatchObject({ repeat: "week" });
+    const done = body.cards.find((c: { accountId: string }) => c.accountId === "a2");
+    expect(done).toMatchObject({ completed: "2026-12-10T08:00:00.000Z" });
+    expect(done.repeat).toBeUndefined();
+  });
+
   it("falls back to done for completed unmapped tasks", async () => {
     behaviors.a1 = async () => ({ data: { items: [{ id: "x", title: "Done one", status: "completed" }] } });
     const body = (await get()).json();

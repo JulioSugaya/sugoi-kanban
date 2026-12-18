@@ -49,5 +49,8 @@ export function openDatabase(path: string): Db {
   // Columns added after the first version, for databases created before them.
   addColumn(db, "accounts", "name");
   addColumn(db, "calendars", "color");
+  addColumn(db, "task_map", "repeat");
+  addColumn(db, "task_map", "repeat_start");
+  addColumn(db, "task_map", "next_id");
   return db;
 }

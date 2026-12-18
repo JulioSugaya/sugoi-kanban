@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createTask, deleteTask, TaskInputError, TaskNotFoundError, updateTask, type TaskPatch, type TaskWriteDeps } from "./write.js";
 import type { ColumnId } from "./taskMap.js";
+import type { Repeat } from "./repeat.js";
 
 export interface TaskRoutesDeps extends TaskWriteDeps {
   /** Session hook: returns the logged-in user id, if any. */
@@ -39,6 +40,7 @@ function registerRoutes(app: FastifyInstance, deps: TaskRoutesDeps): void {
       due?: string;
       column?: ColumnId;
       assignee?: string;
+      repeat?: Repeat;
     };
     try {
       return await createTask(
@@ -50,6 +52,7 @@ function registerRoutes(app: FastifyInstance, deps: TaskRoutesDeps): void {
           due: b.due,
           column: b.column as ColumnId,
           assignee: b.assignee as string,
+          repeat: b.repeat,
         },
         deps,
       );

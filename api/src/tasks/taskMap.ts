@@ -1,4 +1,5 @@
 import type { Db } from "../db/schema.js";
+import { isRepeat, type Repeat } from "./repeat.js";
 
 // Mirrors ColumnId in shared/types.ts (api/tsconfig rootDir is src/, so shared/ is not imported here).
 export type ColumnId = "todo" | "doing" | "blocked" | "done";
@@ -10,6 +11,11 @@ export interface TaskMapEntry {
   column: ColumnId;
   /** accountId -> Google task id */
   googleIds: Record<string, string>;
+  /** Set for a repeating task, together with repeatStart (YYYY-MM-DD, the series' first due date). */
+  repeat?: Repeat;
+  repeatStart?: string;
+  /** Local id of the task created after this one was done; set once, so it is never created twice. */
+  nextId?: string;
 }
 
 export interface TaskMapRepo {
@@ -27,13 +33,18 @@ interface Row {
   calendar: string;
   column: string;
   google_ids_json: string;
+  repeat: string | null;
+  repeat_start: string | null;
+  next_id: string | null;
 }
 
 export function createTaskMapRepo(db: Db): TaskMapRepo {
   const self: TaskMapRepo = {
     get(uid, localId) {
       const r = db
-        .prepare('SELECT local_id, calendar, "column", google_ids_json FROM task_map WHERE user_id = ? AND local_id = ?')
+        .prepare(
+          'SELECT local_id, calendar, "column", google_ids_json, repeat, repeat_start, next_id FROM task_map WHERE user_id = ? AND local_id = ?',
+        )
         .get(uid, localId) as Row | undefined;
       if (!r) return undefined;
       return {
@@ -41,12 +52,23 @@ export function createTaskMapRepo(db: Db): TaskMapRepo {
         calendar: r.calendar,
         column: r.column as ColumnId,
         googleIds: JSON.parse(r.google_ids_json) as Record<string, string>,
+        ...(isRepeat(r.repeat) && r.repeat_start ? { repeat: r.repeat, repeatStart: r.repeat_start } : {}),
+        ...(r.next_id ? { nextId: r.next_id } : {}),
       };
     },
     put(uid, e) {
       db.prepare(
-        'INSERT OR REPLACE INTO task_map (user_id, local_id, calendar, "column", google_ids_json) VALUES (?, ?, ?, ?, ?)',
-      ).run(uid, e.localId, e.calendar, e.column, JSON.stringify(e.googleIds));
+        'INSERT OR REPLACE INTO task_map (user_id, local_id, calendar, "column", google_ids_json, repeat, repeat_start, next_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      ).run(
+        uid,
+        e.localId,
+        e.calendar,
+        e.column,
+        JSON.stringify(e.googleIds),
+        e.repeat && e.repeatStart ? e.repeat : null,
+        e.repeat && e.repeatStart ? e.repeatStart : null,
+        e.nextId ?? null,
+      );
     },
     setColumn(uid, localId, column) {
       db.prepare('UPDATE task_map SET "column" = ? WHERE user_id = ? AND local_id = ?').run(column, uid, localId);

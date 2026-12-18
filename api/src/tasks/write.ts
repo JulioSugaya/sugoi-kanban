@@ -4,6 +4,7 @@ import type { Db } from "../db/schema.js";
 import type { GoogleClients } from "../google/client.js";
 import { fanOut, isNotFound, SafeAccountError } from "../google/fanOut.js";
 import { ensureListId, type AccountResult } from "../calendars/api.js";
+import { isRepeat, type Repeat } from "./repeat.js";
 import { COLUMN_IDS, createTaskMapRepo, type ColumnId, type TaskMapEntry } from "./taskMap.js";
 
 export type { AccountResult };
@@ -58,6 +59,15 @@ function toGoogleDue(due: string): string {
   return midnight.toISOString();
 }
 
+const NEEDS_DUE = "A repeating task needs a due date";
+
+/** Checks a repeat from a request: undefined stays undefined, anything but week, month or year is refused. */
+function checkRepeat(v: unknown): Repeat | undefined {
+  if (v === undefined) return undefined;
+  if (!isRepeat(v)) throw new TaskInputError("Invalid repeat");
+  return v;
+}
+
 function listIdsFor(db: Db, uid: string, calendar: string): Record<string, string> | undefined {
   const r = db.prepare("SELECT list_ids_json FROM calendars WHERE user_id = ? AND name = ?").get(uid, calendar) as
     | { list_ids_json: string }
@@ -88,7 +98,7 @@ function requireAssignee(accounts: StoredAccount[], assignee: unknown): StoredAc
 /** Creates the task in the assignee's account only. */
 export async function createTask(
   uid: string,
-  input: { calendar: string; title: string; description?: string; due?: string; column: ColumnId; assignee: string },
+  input: { calendar: string; title: string; description?: string; due?: string; column: ColumnId; assignee: string; repeat?: Repeat },
   deps: TaskWriteDeps,
 ): Promise<{ localId: string; results: AccountResult[] }> {
   const title = typeof input.title === "string" ? input.title.trim() : "";
@@ -97,6 +107,8 @@ export async function createTask(
   if (typeof input.calendar !== "string" || !input.calendar) throw new TaskInputError("Calendar is required");
   if (input.due !== undefined && typeof input.due !== "string") throw new TaskInputError("Invalid due date");
   const due = input.due ? toGoogleDue(input.due) : undefined;
+  const repeat = checkRepeat(input.repeat);
+  if (repeat && !due) throw new TaskInputError(NEEDS_DUE);
   const notes = input.description === undefined ? "" : toGoogleNotes(input.description);
   const listIds = listIdsFor(deps.db, uid, input.calendar);
   if (!listIds) throw new TaskInputError(`Unknown calendar "${input.calendar}"`);
@@ -109,7 +121,13 @@ export async function createTask(
   const localId = randomUUID();
   // When the write failed there is nothing to map; do not record the task.
   if (Object.keys(values).length > 0) {
-    createTaskMapRepo(deps.db).put(uid, { localId, calendar: input.calendar, column: input.column, googleIds: values });
+    createTaskMapRepo(deps.db).put(uid, {
+      localId,
+      calendar: input.calendar,
+      column: input.column,
+      googleIds: values,
+      ...(repeat && due ? { repeat, repeatStart: due.slice(0, 10) } : {}),
+    });
   }
   return { localId, results };
 }
@@ -145,6 +163,8 @@ export interface TaskPatch {
   column?: ColumnId;
   /** Account id. Changing it moves the task, which needs title, description and due as well. */
   assignee?: string;
+  /** null stops a repeating task. */
+  repeat?: Repeat | null;
 }
 
 /** Updates the task where it lives, or moves it when the patch names another assignee. */
@@ -181,6 +201,18 @@ export async function updateTask(
     if (body.status === "needsAction") body.completed = null;
   }
 
+  // The repeat lives only in the app. Its series restarts from a new due date; the record knows the due date only
+  // while the task repeats (as repeatStart), so starting to repeat needs the due date in the same patch.
+  const repeat = patch.repeat === undefined ? entry.repeat : patch.repeat === null ? undefined : checkRepeat(patch.repeat);
+  const knownDue = body.due !== undefined ? body.due : entry.repeatStart;
+  if (repeat && !knownDue) throw new TaskInputError(NEEDS_DUE);
+  const repeatStart = repeat && knownDue ? knownDue.slice(0, 10) : undefined;
+  const withRepeat = (e: TaskMapEntry): TaskMapEntry => {
+    const { repeat: _r, repeatStart: _s, ...rest } = e;
+    return repeat && repeatStart ? { ...rest, repeat, repeatStart } : rest;
+  };
+  const repeatChanged = repeat !== entry.repeat || repeatStart !== entry.repeatStart;
+
   const accounts = await deps.repo.list(uid);
   const owners = accounts.filter((a) => entry.googleIds[a.id]);
   const patchCopy = async (a: StoredAccount, c: GoogleClients) => {
@@ -191,11 +223,15 @@ export async function updateTask(
 
   const assignee = patch.assignee === undefined ? undefined : requireAssignee(accounts, patch.assignee);
   if (!assignee || (owners.length === 1 && owners[0].id === assignee.id)) {
-    if (Object.keys(body).length === 0) throw new TaskInputError("Nothing to update");
+    if (Object.keys(body).length === 0) {
+      if (!repeatChanged) throw new TaskInputError("Nothing to update");
+      map.mutate(uid, localId, withRepeat);
+      return { results: [] };
+    }
     const { results } = await fanOut(uid, owners, deps, patchCopy);
     const column = patch.column;
-    if (column !== undefined && results.some((r) => r.ok)) {
-      map.mutate(uid, localId, (e) => ({ ...e, column }));
+    if (results.some((r) => r.ok)) {
+      map.mutate(uid, localId, (e) => withRepeat(column === undefined ? e : { ...e, column }));
     }
     return { results };
   }
@@ -212,7 +248,7 @@ export async function updateTask(
       : insertTask(uid, entry.calendar, { title, notes, due: due ?? undefined, column }, a, c, deps),
   );
   if (!results[0].ok) return { results };
-  map.mutate(uid, localId, (e) => ({ ...e, column, googleIds: { ...e.googleIds, ...values } }));
+  map.mutate(uid, localId, (e) => withRepeat({ ...e, column, googleIds: { ...e.googleIds, ...values } }));
   const others = owners.filter((a) => a.id !== assignee.id);
   const deleted = await deleteCopies(uid, localId, entry, others, deps);
   return { results: [...results, ...deleted] };

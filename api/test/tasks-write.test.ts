@@ -525,3 +525,60 @@ describe("missing list id is repaired on demand (F1)", () => {
     expect(recorded().a2).toBe("new-list-a2");
   });
 });
+
+describe("repeating tasks", () => {
+  const send = (payload: object, id = "t1") => app.inject({ method: "PATCH", url: `/api/tasks/${id}`, payload });
+  const repeating = () =>
+    map().put("u1", { localId: "t1", calendar: "Home", column: "todo", googleIds: { a1: "g1" }, repeat: "month", repeatStart: "2026-12-18" });
+
+  it("stores the repeat and the series start on create", async () => {
+    const res = await create({ calendar: "Home", title: "Rent", due: "2026-12-18", column: "todo", repeat: "month" });
+    expect(res.statusCode).toBe(200);
+    expect(map().get("u1", res.json().localId)).toMatchObject({ repeat: "month", repeatStart: "2026-12-18" });
+  });
+
+  it("rejects a repeat without a due date, or an unknown repeat, before any Google call", async () => {
+    const noDue = await create({ calendar: "Home", title: "Rent", column: "todo", repeat: "month" });
+    expect(noDue.statusCode).toBe(400);
+    expect(noDue.json().error).toBe("A repeating task needs a due date");
+    const bad = await create({ calendar: "Home", title: "Rent", due: "2026-12-18", column: "todo", repeat: "day" });
+    expect(bad.json().error).toBe("Invalid repeat");
+    expect(insert).not.toHaveBeenCalled();
+  });
+
+  it("a new due date starts the series again from it", async () => {
+    repeating();
+    expect((await send({ due: "2027-01-10" })).statusCode).toBe(200);
+    expect(map().get("u1", "t1")).toMatchObject({ repeat: "month", repeatStart: "2027-01-10" });
+  });
+
+  it("repeat null stops the series without a Google call", async () => {
+    repeating();
+    expect((await send({ repeat: null })).statusCode).toBe(200);
+    const e = map().get("u1", "t1")!;
+    expect(e.repeat).toBeUndefined();
+    expect(e.repeatStart).toBeUndefined();
+    expect(patch).not.toHaveBeenCalled();
+  });
+
+  it("starts repeating with a due date in the same patch", async () => {
+    map().put("u1", { localId: "t1", calendar: "Home", column: "todo", googleIds: { a1: "g1" } });
+    expect((await send({ due: "2026-12-20", repeat: "week" })).statusCode).toBe(200);
+    expect(map().get("u1", "t1")).toMatchObject({ repeat: "week", repeatStart: "2026-12-20" });
+  });
+
+  it("refuses to clear the due date of a repeating task, or to repeat without a known due date", async () => {
+    repeating();
+    expect((await send({ due: null })).json().error).toBe("A repeating task needs a due date");
+    map().put("u1", { localId: "t2", calendar: "Home", column: "todo", googleIds: { a1: "g2" } });
+    expect((await send({ repeat: "week" }, "t2")).json().error).toBe("A repeating task needs a due date");
+    expect((await send({ repeat: "day" }, "t2")).json().error).toBe("Invalid repeat");
+    expect(patch).not.toHaveBeenCalled();
+  });
+
+  it("keeps the repeat when the task moves to another assignee", async () => {
+    repeating();
+    await send({ title: "Rent", description: "", due: "2026-12-18", assignee: "a2" });
+    expect(map().get("u1", "t1")).toMatchObject({ googleIds: { a2: "g-a2" }, repeat: "month", repeatStart: "2026-12-18" });
+  });
+});
