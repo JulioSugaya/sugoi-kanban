@@ -4,6 +4,8 @@ import type { AccountResult } from "../calendars/api.js";
 import { InvalidGrantError, withGoogle, type GoogleClients } from "../google/client.js";
 import type { ColumnId } from "./taskMap.js";
 import { isRepeat, type Repeat } from "./repeat.js";
+import { createNextTask, type DoneTask } from "./next.js";
+import { createTaskMapRepo } from "./taskMap.js";
 
 // Mirrors BoardCard in shared/types.ts (api/tsconfig rootDir is src/, so shared/ is not imported here).
 export interface BoardCard {
@@ -65,6 +67,8 @@ async function fetchAccountCards(
   tasklist: string,
   index: ReturnType<typeof mappedIndex>,
   deps: BoardDeps,
+  /** Receives the app's tasks that Google reports as completed. */
+  finished: (DoneTask & { localId: string })[],
 ): Promise<BoardCard[]> {
   const rt = await deps.repo.getRefreshToken(uid, a.id);
   return withGoogle(deps.makeClients(rt), async (c) => {
@@ -81,6 +85,9 @@ async function fetchAccountCards(
       for (const t of res.data?.items ?? []) {
         if (!t.id) continue;
         const mapped = index.get(`${a.id}\u0000${t.id}`);
+        if (mapped && t.status === "completed") {
+          finished.push({ localId: mapped.localId, accountId: a.id, title: t.title ?? "", notes: t.notes ?? undefined, due: t.due ?? "" });
+        }
         // Fallback only when the task has no taskMap entry.
         const column: ColumnId = mapped ? mapped.column : t.status === "completed" ? "done" : "todo";
         cards.push({
@@ -111,6 +118,7 @@ export async function listBoard(
   const accounts = await deps.repo.list(uid);
   const listIds = listIdsFor(deps.db, uid, calendar) ?? {};
   const index = mappedIndex(deps.db, uid, calendar);
+  const finished: (DoneTask & { localId: string })[] = [];
 
   const results: AccountResult[] = new Array(accounts.length);
   const jobs: { i: number; promise: Promise<BoardCard[]> }[] = [];
@@ -124,7 +132,7 @@ export async function listBoard(
       results[i] = { accountId: a.id, ok: false, error: NOT_PRESENT };
       return;
     }
-    jobs.push({ i, promise: fetchAccountCards(uid, a, tasklist, index, deps) });
+    jobs.push({ i, promise: fetchAccountCards(uid, a, tasklist, index, deps, finished) });
   });
 
   const settled = await Promise.allSettled(jobs.map((j) => j.promise));
@@ -148,5 +156,21 @@ export async function listBoard(
       results[i] = { accountId: id, ok: false, error: GENERIC_FAILURE };
     }
   }
+  await applyFinished(uid, finished, cards, deps);
   return { cards, results };
+}
+
+/**
+ * Tasks ticked off outside the app (for example in the Google Tasks app): shows them as done, records that, and
+ * creates the next task of a repeating one. Its cards are added to `cards`.
+ */
+async function applyFinished(uid: string, finished: (DoneTask & { localId: string })[], cards: BoardCard[], deps: BoardDeps): Promise<void> {
+  const map = createTaskMapRepo(deps.db);
+  for (const f of finished) {
+    map.mutate(uid, f.localId, (e) => (e.column === "done" ? e : { ...e, column: "done" }));
+    for (const c of cards) if (c.id === f.localId) c.column = "done";
+    if (!f.due) continue;
+    const next = await createNextTask(uid, f.localId, f, deps);
+    if (next) cards.push(next);
+  }
 }

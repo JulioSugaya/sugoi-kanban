@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Db } from "../db/schema.js";
 import { isRepeat, type Repeat } from "./repeat.js";
 
@@ -26,6 +27,13 @@ export interface TaskMapRepo {
   remove(uid: string, localId: string): void;
   /** Atomic read-modify-write: fn gets the current entry and returns the new one, or null to delete it. */
   mutate(uid: string, localId: string, fn: (e: TaskMapEntry) => TaskMapEntry | null): void;
+  /**
+   * Reserves the id of the task that follows a repeating one: returns a new id and stores it as nextId, or returns
+   * undefined when the task does not repeat or its next task was already reserved. Atomic, so it happens once.
+   */
+  claimNext(uid: string, localId: string): string | undefined;
+  /** Gives up a reservation from claimNext, if it is still that one, so a later attempt can try again. */
+  releaseNext(uid: string, localId: string, nextId: string): void;
 }
 
 interface Row {
@@ -91,6 +99,18 @@ export function createTaskMapRepo(db: Db): TaskMapRepo {
         if (next === null) self.remove(uid, localId);
         else self.put(uid, next);
       })();
+    },
+    claimNext(uid, localId) {
+      return db.transaction(() => {
+        const cur = self.get(uid, localId);
+        if (!cur?.repeat || cur.nextId) return undefined;
+        const nextId = randomUUID();
+        db.prepare("UPDATE task_map SET next_id = ? WHERE user_id = ? AND local_id = ?").run(nextId, uid, localId);
+        return nextId;
+      })();
+    },
+    releaseNext(uid, localId, nextId) {
+      db.prepare("UPDATE task_map SET next_id = NULL WHERE user_id = ? AND local_id = ? AND next_id = ?").run(uid, localId, nextId);
     },
   };
   return self;

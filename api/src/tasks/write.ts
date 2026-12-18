@@ -5,6 +5,7 @@ import type { GoogleClients } from "../google/client.js";
 import { fanOut, isNotFound, SafeAccountError } from "../google/fanOut.js";
 import { ensureListId, type AccountResult } from "../calendars/api.js";
 import { isRepeat, type Repeat } from "./repeat.js";
+import { createNextTask } from "./next.js";
 import { COLUMN_IDS, createTaskMapRepo, type ColumnId, type TaskMapEntry } from "./taskMap.js";
 
 export type { AccountResult };
@@ -133,7 +134,7 @@ export async function createTask(
 }
 
 /** Inserts the task in one account and returns its Google id. */
-async function insertTask(
+export async function insertTask(
   uid: string,
   calendar: string,
   task: { title: string; notes: string; due?: string; column: ColumnId },
@@ -232,6 +233,7 @@ export async function updateTask(
     const column = patch.column;
     if (results.some((r) => r.ok)) {
       map.mutate(uid, localId, (e) => withRepeat(column === undefined ? e : { ...e, column }));
+      if (column === "done") await startNextTask(uid, localId, deps);
     }
     return { results };
   }
@@ -251,7 +253,23 @@ export async function updateTask(
   map.mutate(uid, localId, (e) => withRepeat({ ...e, column, googleIds: { ...e.googleIds, ...values } }));
   const others = owners.filter((a) => a.id !== assignee.id);
   const deleted = await deleteCopies(uid, localId, entry, others, deps);
+  if (patch.column === "done") await startNextTask(uid, localId, deps);
   return { results: [...results, ...deleted] };
+}
+
+/** After a move to Done: reads the task back from Google and creates the next one if it repeats. Never throws. */
+async function startNextTask(uid: string, localId: string, deps: TaskWriteDeps): Promise<void> {
+  const entry = createTaskMapRepo(deps.db).get(uid, localId);
+  if (!entry?.repeat || entry.nextId) return;
+  const owner = (await deps.repo.list(uid)).find((a) => entry.googleIds[a.id] && !a.needsReconnect);
+  if (!owner) return;
+  const { values } = await fanOut(uid, [owner], deps, async (a, c) => {
+    const tasklist = await listIdFor(deps, uid, entry.calendar, a.id, c);
+    return (await c.tasks.tasks.get({ tasklist, task: entry.googleIds[a.id] })).data;
+  });
+  const task = values[owner.id];
+  if (!task?.due) return;
+  await createNextTask(uid, localId, { accountId: owner.id, title: task.title ?? "", notes: task.notes ?? undefined, due: task.due }, deps);
 }
 
 /**
