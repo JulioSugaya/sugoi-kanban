@@ -1,0 +1,13 @@
+<!--
+  Source of the phone app icons in web/public (apple-touch-icon.png, icon-192.png, icon-512.png,
+  icon-maskable-512.png). A solid background, because iPhones turn a transparent one black. The stamp takes 55% of
+  the width, so it stays whole when Android cuts the icon to a circle (its safe zone is the middle 80%).
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#ffffff" />
+  <g transform="translate(115.2 115.2) scale(5.8667)">
+    <rect x="3" y="3" width="42" height="42" rx="9" fill="none" stroke="#d6362f" stroke-width="3.5" />
+    <circle cx="24" cy="24" r="11" fill="#d6362f" />
+    <path d="M18.5 24.5l3.8 3.8 7.4-8" fill="none" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" />
+  </g>
+</svg>
