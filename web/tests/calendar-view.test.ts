@@ -296,6 +296,27 @@ describe('CalendarView', () => {
       expect(dueOf(w)).toBe('2026-04-12')
     })
 
+    it('opens New task with no due date after the form was opened from a day', async () => {
+      const w = await mountView()
+      await w.get('[data-testid="add-2026-04-10"]').trigger('click')
+      await w.get('input[data-testid="new-title"]').setValue('Milk')
+      await w.get('dialog').trigger('cancel')
+      await flushPromises()
+      await w.get('[data-testid="new-task"]').trigger('click')
+      expect(dueOf(w)).toBe('')
+      expect((w.get('input[data-testid="new-title"]').element as HTMLInputElement).value).toBe('Milk')
+    })
+
+    it('keeps a due date typed into the form when it is reopened with New task', async () => {
+      const w = await mountView()
+      await w.get('[data-testid="add-2026-04-10"]').trigger('click')
+      await w.get('input[data-testid="new-due"]').setValue('2026-04-20')
+      await w.get('dialog').trigger('cancel')
+      await flushPromises()
+      await w.get('[data-testid="new-task"]').trigger('click')
+      expect(dueOf(w)).toBe('2026-04-20')
+    })
+
     it('names the account in the footer when an add partly failed', async () => {
       m.createTask.mockResolvedValue({ localId: 'n1', results: [{ accountId: 'a1', ok: true }, { accountId: 'a2', ok: false, error: 'boom' }] })
       const w = await mountView()

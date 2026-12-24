@@ -107,6 +107,7 @@ async function fetchAccountCards(
             title: t.title ?? "",
             notes: t.notes ?? undefined,
             due: t.due ?? "",
+            ...(t.completed ? { completed: t.completed } : {}),
           });
         }
         // Fallback only when the task has no taskMap entry.

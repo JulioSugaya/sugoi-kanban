@@ -139,6 +139,14 @@ describe("next task of a repeating task", () => {
     expect(await nextDueAfterDone("day")).toEqual(["2026-12-19T00:00:00.000Z"]);
   });
 
+  it("a daily task ticked in Google on its due day is next due the next day, whenever the board loads", async () => {
+    await createRent("day");
+    tickInGoogle(); // completed 2026-12-18 09:00 UTC, the task's due day
+    today = "2026-12-24";
+    await board();
+    expect(inserts.map((i) => (i as { body: { due: string } }).body.due)).toEqual(["2026-12-19T00:00:00.000Z"]);
+  });
+
   it("a weekly task finished late keeps its schedule", async () => {
     today = "2026-12-30";
     expect(await nextDueAfterDone("week")).toEqual(["2026-12-25T00:00:00.000Z"]);

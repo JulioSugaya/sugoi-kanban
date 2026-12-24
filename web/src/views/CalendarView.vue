@@ -37,9 +37,14 @@ const blank = (): TaskDraft => ({ title: '', description: '', due: '', column: '
 /** Kept while the form is closed, so closing it by accident loses nothing. */
 const draft = ref<TaskDraft>(blank())
 
+/** The due date a day click put in the draft; New task takes it out again, but not a date typed by hand. */
+let dayDue = ''
+
 /** Opens the New task form; from a day, with that day as the due date. Only one dialog is open at a time. */
 function openAdd(date?: string) {
   if (date) draft.value = { ...draft.value, due: date }
+  else if (dayDue && draft.value.due === dayDue) draft.value = { ...draft.value, due: '' }
+  dayDue = date ?? ''
   editing.value = null
   dayList.value = ''
   adding.value = true

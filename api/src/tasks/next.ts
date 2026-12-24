@@ -11,6 +11,9 @@ export interface DoneTask {
   notes?: string;
   /** Google's due date (RFC 3339) or YYYY-MM-DD. */
   due: string;
+  /** When Google says it was ticked (RFC 3339). A task ticked in Google's own app counts from that day, not from
+   * the day the app next looked. */
+  completed?: string;
 }
 
 /**
@@ -33,7 +36,8 @@ export async function createNextTask(uid: string, localId: string, done: DoneTas
       return undefined;
     }
     // A daily task finished late skips the days that were missed; the other repeats keep their schedule.
-    const today = (deps.today ?? localToday)();
+    const ticked = done.completed ? new Date(done.completed) : undefined;
+    const today = ticked && !Number.isNaN(ticked.getTime()) ? localToday(ticked) : (deps.today ?? localToday)();
     const from = repeat === "day" && today > day ? today : day;
     const due = `${nextDue(repeatStart, from, repeat)}T00:00:00.000Z`;
     const notes = done.notes ?? "";
