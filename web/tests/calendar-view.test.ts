@@ -8,6 +8,7 @@ vi.mock('../src/api', () => ({
   getMonth: vi.fn(),
   updateTask: vi.fn(),
   deleteTask: vi.fn(),
+  createTask: vi.fn(),
 }))
 
 import * as api from '../src/api'
@@ -231,6 +232,89 @@ describe('CalendarView', () => {
       await w.get('[data-testid="edit-form"]').trigger('submit')
       await flushPromises()
       expect(m.getMonth).toHaveBeenCalledWith('Home', 2026, 5)
+    })
+  })
+
+  describe('adding', () => {
+    const tracked = (id: string, title = `Task ${id}`) => ({ ...card(id, 'a1', '#ff0000', title), tracked: true })
+    const form = (w: Awaited<ReturnType<typeof mountView>>) => w.find('input[data-testid="new-title"]')
+    const dueOf = (w: Awaited<ReturnType<typeof mountView>>) => (w.get('input[data-testid="new-due"]').element as HTMLInputElement).value
+    const day = (w: Awaited<ReturnType<typeof mountView>>, date: string) => w.get(`[data-testid="day-${date}"]`).element.closest('[data-testid="cell"]')!
+
+    it('opens an empty form from New task and adds to the calendar shown', async () => {
+      m.createTask.mockResolvedValue({ localId: 'n1', results: [{ accountId: 'a1', ok: true }] })
+      const w = await mountView()
+      await w.get('[data-testid="new-task"]').trigger('click')
+      expect(dueOf(w)).toBe('')
+      await w.get('input[data-testid="new-title"]').setValue('Milk')
+      m.getMonth.mockClear()
+      await w.get('input[data-testid="new-title"]').element.form!.dispatchEvent(new Event('submit'))
+      await flushPromises()
+      expect(m.createTask).toHaveBeenCalledWith({ calendar: 'Home', title: 'Milk', column: 'todo', assignee: 'a1' })
+      expect(m.getMonth).toHaveBeenCalledWith('Home', 2026, 4)
+      expect(form(w).exists()).toBe(false)
+    })
+
+    it('opens the form from a day with that day as the due date', async () => {
+      const w = await mountView()
+      const button = w.get('[data-testid="add-2026-04-10"]')
+      expect(button.element.tagName).toBe('BUTTON')
+      expect(button.attributes('aria-label')).toBe('Add a task on Apr 10')
+      await button.trigger('click')
+      expect(dueOf(w)).toBe('2026-04-10')
+    })
+
+    it('opens the form from the empty space of a day', async () => {
+      const w = await mountView()
+      day(w, '2026-04-11').dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await flushPromises()
+      expect(dueOf(w)).toBe('2026-04-11')
+    })
+
+    it('a click on a chip, a Google task or +N more opens no add form', async () => {
+      const five = [1, 2, 3, 4].map((i) => tracked(String(i)))
+      const w = await mountView({ days: { '2026-04-10': [card('g', 'a1', '#ff0000', 'From Google'), ...five] } })
+      const chips = w.get('[data-testid="day-2026-04-10"]').findAll('[data-testid="chip"]')
+      await chips[0].trigger('click')
+      expect(form(w).exists()).toBe(false)
+      await chips[1].trigger('click')
+      expect(form(w).exists()).toBe(false)
+      await w.get('[data-testid="edit-cancel"]').trigger('click')
+      await w.get('[data-testid="more"]').trigger('click')
+      expect(form(w).exists()).toBe(false)
+    })
+
+    it('keeps the typed text when reopened from another day', async () => {
+      const w = await mountView()
+      await w.get('[data-testid="add-2026-04-10"]').trigger('click')
+      await w.get('input[data-testid="new-title"]').setValue('Milk')
+      await w.get('dialog').trigger('cancel')
+      await flushPromises()
+      expect(form(w).exists()).toBe(false)
+      await w.get('[data-testid="add-2026-04-12"]').trigger('click')
+      expect((w.get('input[data-testid="new-title"]').element as HTMLInputElement).value).toBe('Milk')
+      expect(dueOf(w)).toBe('2026-04-12')
+    })
+
+    it('names the account in the footer when an add partly failed', async () => {
+      m.createTask.mockResolvedValue({ localId: 'n1', results: [{ accountId: 'a1', ok: true }, { accountId: 'a2', ok: false, error: 'boom' }] })
+      const w = await mountView()
+      await w.get('[data-testid="add-2026-04-10"]').trigger('click')
+      await w.get('input[data-testid="new-title"]').setValue('Milk')
+      await w.get('input[data-testid="new-title"]').element.form!.dispatchEvent(new Event('submit'))
+      await flushPromises()
+      expect(form(w).exists()).toBe(false)
+      expect(w.get('footer').text()).toContain('Account bob@x.com could not be updated.')
+    })
+
+    it('stays open and names the account when every account rejected the add', async () => {
+      m.createTask.mockResolvedValue({ localId: 'n1', results: [{ accountId: 'a1', ok: false, error: 'boom' }] })
+      const w = await mountView()
+      await w.get('[data-testid="add-2026-04-10"]').trigger('click')
+      await w.get('input[data-testid="new-title"]').setValue('Milk')
+      await w.get('input[data-testid="new-title"]').element.form!.dispatchEvent(new Event('submit'))
+      await flushPromises()
+      expect(w.get('dialog').text()).toContain('Account ann@x.com could not be updated.')
     })
   })
 })

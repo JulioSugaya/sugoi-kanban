@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import * as api from '../api'
-import type { AccountResult, BoardCard, TaskPatch } from '../api'
+import type { AccountResult, BoardCard, NewTaskInput, TaskPatch } from '../api'
 import { formatDue } from '../dates'
 import { displayNames } from '../names'
 import { useCalendarStore } from '../stores/calendar'
@@ -10,6 +10,8 @@ import CalendarPicker from '../components/CalendarPicker.vue'
 import MonthGrid from '../components/MonthGrid.vue'
 import ModalDialog from '../components/ModalDialog.vue'
 import TaskEditPanel from '../components/TaskEditPanel.vue'
+import TaskAddDialog from '../components/TaskAddDialog.vue'
+import type { TaskDraft } from '../components/TaskFields.vue'
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 
@@ -30,6 +32,24 @@ const editing = ref<BoardCard | null>(null)
 const dayList = ref('')
 const dayCards = computed(() => calendar.days[dayList.value] ?? [])
 
+const adding = ref(false)
+const blank = (): TaskDraft => ({ title: '', description: '', due: '', column: 'todo', assignee: '', repeat: '' })
+/** Kept while the form is closed, so closing it by accident loses nothing. */
+const draft = ref<TaskDraft>(blank())
+
+/** Opens the New task form; from a day, with that day as the due date. Only one dialog is open at a time. */
+function openAdd(date?: string) {
+  if (date) draft.value = { ...draft.value, due: date }
+  editing.value = null
+  dayList.value = ''
+  adding.value = true
+}
+
+function onAdded() {
+  adding.value = false
+  draft.value = blank()
+}
+
 function openFromList(card: BoardCard) {
   dayList.value = ''
   editing.value = card
@@ -45,6 +65,8 @@ async function afterWrite(res: { results: AccountResult[] }) {
   return res
 }
 
+const create = async (input: Omit<NewTaskInput, 'calendar'>) =>
+  afterWrite(await api.createTask({ ...input, calendar: calendar.selected }))
 const update = async (localId: string, patch: TaskPatch) => afterWrite(await api.updateTask(localId, patch))
 const remove = async (localId: string) => afterWrite(await api.deleteTask(localId))
 
@@ -90,6 +112,7 @@ onMounted(async () => {
   <main class="calendar-view">
     <header class="page-head">
       <CalendarPicker @select="select" />
+      <button v-if="calendar.names.length" type="button" class="primary" data-testid="new-task" @click="openAdd()">New task</button>
     </header>
 
     <template v-if="calendar.names.length">
@@ -105,6 +128,7 @@ onMounted(async () => {
         :color="calendar.selectedColor"
         @select="editing = $event"
         @more="dayList = $event"
+        @add="openAdd"
       />
     </template>
 
@@ -123,6 +147,17 @@ onMounted(async () => {
         </li>
       </ul>
     </ModalDialog>
+
+    <TaskAddDialog
+      v-if="adding"
+      v-model="draft"
+      :names="names"
+      :accounts="accounts.accounts"
+      :create="create"
+      @close="adding = false"
+      @added="onAdded"
+      @start="writeResults = []"
+    />
 
     <TaskEditPanel
       v-if="editing"

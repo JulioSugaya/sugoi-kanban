@@ -171,7 +171,10 @@ form.stacked [role='alert'] { margin: 0; }
 .weekday { font-weight: 600; text-align: center; padding: var(--space-2) 0; }
 .cell { min-height: 96px; padding: var(--space-1); background: var(--color-surface); }
 .cell.blank { background: var(--color-bg); }
-.cell .num { color: var(--color-text-muted); font-size: 0.85em; }
+.cell:not(.blank) { cursor: pointer; }
+/* The date number adds a task on that day; it keeps the look of plain text. */
+.cell .num { background: none; border: 0; padding: 0 2px; font: inherit; font-size: 0.85em; color: var(--color-text-muted); cursor: pointer; }
+.cell .num:hover { color: var(--color-text); background: none; text-decoration: underline; }
 /* Chip background and text colors are inline styles (account color). */
 .chip { margin-top: 2px; padding: 2px 6px; border-radius: 4px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chip.done { text-decoration: line-through; }

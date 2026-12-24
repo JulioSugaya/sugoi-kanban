@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import type { BoardCard } from '../api'
 import { readableText } from '../colors'
+import { formatDue } from '../dates'
 
 const props = defineProps<{ year: number; month: number; days: Record<string, BoardCard[]>; color: string }>()
 const emit = defineEmits<{
@@ -9,7 +10,15 @@ const emit = defineEmits<{
   select: [card: BoardCard]
   /** "+N more" of a day (YYYY-MM-DD) was chosen. */
   more: [date: string]
+  /** A new task for a day (YYYY-MM-DD) was asked for. */
+  add: [date: string]
 }>()
+
+/** A click on a day's empty space adds a task; one on a task or on "+N more" is theirs. */
+function onCell(e: MouseEvent, date: string) {
+  if (!date || (e.target as Element).closest('.chip, .more')) return
+  emit('add', date)
+}
 
 const label = (card: BoardCard) => (card.repeat ? `↻ ${card.title}` : card.title)
 
@@ -45,9 +54,16 @@ const cells = computed(() => {
       class="cell"
       :class="{ blank: !c.day }"
       data-testid="cell"
+      @click="onCell($event, c.date)"
     >
       <template v-if="c.day">
-        <span class="num">{{ c.day }}</span>
+        <button
+          type="button"
+          class="num"
+          :data-testid="`add-${c.date}`"
+          :aria-label="`Add a task on ${formatDue(c.date)}`"
+          @click.stop="emit('add', c.date)"
+        >{{ c.day }}</button>
         <div :data-testid="`day-${c.date}`">
           <template v-for="card in c.cards.slice(0, MAX_CHIPS)" :key="`${card.accountId}:${card.id}`">
             <!-- Only tasks the app created can be edited; the others are shown but do not open. -->
