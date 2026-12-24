@@ -86,6 +86,8 @@ describe('TaskAddDialog', () => {
   it('refuses a repeat number outside 1 to 99', async () => {
     for (const repeatEvery of ['', 0, 100, 2.5] as const) {
       const { w, create } = setup({ draft: blank({ title: 'Pills', due: '2026-12-24', repeat: 'day', repeatEvery: repeatEvery as number }) })
+      await flushPromises()
+      expect(w.text()).not.toContain('Repeat every needs a number from 1 to 99.')
       await submit(w)
       expect(w.text()).toContain('Repeat every needs a number from 1 to 99.')
       expect(create).not.toHaveBeenCalled()

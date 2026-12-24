@@ -37,7 +37,14 @@ import { COLUMNS } from '../../../shared/status'
 import { COLUMN_LABELS } from '../columns'
 
 /** The fields shared by both forms; `prefix` names the test hooks. */
-defineProps<{ prefix: 'new' | 'edit'; names: Record<string, string>; titleMissing: boolean; assigneeMissing: boolean }>()
+defineProps<{
+  prefix: 'new' | 'edit'
+  names: Record<string, string>
+  titleMissing: boolean
+  assigneeMissing: boolean
+  /** Set by the form after a save attempt with a repeat number outside 1 to 99. */
+  repeatEveryInvalid?: boolean
+}>()
 const draft = defineModel<TaskDraft>({ required: true })
 
 // A repeat counts from the due date, so it goes when the due date goes.
@@ -75,6 +82,8 @@ watch(
         step="1"
         aria-label="How many"
         :data-testid="`${prefix}-repeat-every`"
+        :aria-invalid="repeatEveryInvalid || undefined"
+        :aria-describedby="repeatEveryInvalid ? `${prefix}-repeat-every-error` : undefined"
         :disabled="!draft.due || !draft.repeat"
       />
       <select v-model="draft.repeat" aria-label="Unit" :data-testid="`${prefix}-repeat`" :disabled="!draft.due">
@@ -83,7 +92,7 @@ watch(
       </select>
     </div>
   </div>
-  <span v-if="!repeatEveryValid(draft)" role="alert">{{ REPEAT_EVERY_MESSAGE }}</span>
+  <span v-if="repeatEveryInvalid" :id="`${prefix}-repeat-every-error`" role="alert">{{ REPEAT_EVERY_MESSAGE }}</span>
   <label>
     Status
     <select v-model="draft.column" :data-testid="`${prefix}-column`">

@@ -37,6 +37,7 @@ const draft = ref<TaskDraft>({
 const saving = ref(false)
 const titleMissing = ref(false)
 const assigneeMissing = ref(false)
+const repeatEveryInvalid = ref(false)
 const errorMessage = ref('')
 /** Results of a write that every account rejected: nothing changed, so the panel stays open. */
 const rejected = ref<AccountResult[]>([])
@@ -58,7 +59,8 @@ async function submit() {
   const title = d.title.trim()
   titleMissing.value = !title
   assigneeMissing.value = !d.assignee
-  if (!title || !d.assignee || !repeatEveryValid(d)) return
+  repeatEveryInvalid.value = !repeatEveryValid(d)
+  if (!title || !d.assignee || repeatEveryInvalid.value) return
   saving.value = true
   emit('start')
   try {
@@ -107,6 +109,7 @@ async function deleteTask() {
         :names="names"
         :title-missing="titleMissing"
         :assignee-missing="assigneeMissing"
+        :repeat-every-invalid="repeatEveryInvalid"
       />
       <p v-if="errorMessage" role="alert">{{ errorMessage }}</p>
       <p v-for="f in failures" :key="f" role="alert">{{ f }}</p>

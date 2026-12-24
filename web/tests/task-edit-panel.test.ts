@@ -82,12 +82,19 @@ describe('TaskEditPanel', () => {
     expect(w.emitted('close')).toBeUndefined()
   })
 
-  it('refuses a repeat number outside 1 to 99', async () => {
+  it('refuses a repeat number outside 1 to 99, saying so only after Save, on the field', async () => {
     const { w, update } = setup()
-    await w.get('[data-testid="edit-repeat-every"]').setValue('0')
+    const field = w.get('[data-testid="edit-repeat-every"]')
+    await field.setValue('')
+    expect(w.text()).not.toContain('Repeat every needs a number from 1 to 99.')
+    expect(field.attributes('aria-invalid')).toBeUndefined()
+    await field.setValue('0')
     await w.get('[data-testid="edit-form"]').trigger('submit')
     expect(w.text()).toContain('Repeat every needs a number from 1 to 99.')
     expect(update).not.toHaveBeenCalled()
+    expect(field.attributes('aria-invalid')).toBe('true')
+    const message = w.get(`#${field.attributes('aria-describedby')}`)
+    expect(message.text()).toBe('Repeat every needs a number from 1 to 99.')
   })
 
   it('requires a title', async () => {
