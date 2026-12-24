@@ -10,14 +10,24 @@ export interface TaskDraft {
   assignee: string
   /** Empty when the task does not repeat. */
   repeat: '' | Repeat
+  /** Each step of the series in units of `repeat`; '' while the number field is empty. */
+  repeatEvery: number | ''
 }
 
-export const REPEAT_LABELS: Record<'' | Repeat, string> = {
-  '': 'Does not repeat',
-  day: 'Every day',
-  week: 'Every week',
-  month: 'Every month',
-  year: 'Every year',
+const UNITS: Record<Repeat, string> = { day: 'day', week: 'week', month: 'month', year: 'year' }
+export const REPEAT_UNITS = Object.keys(UNITS) as Repeat[]
+
+/** "week" for 1, "weeks" for more; anything that is not yet a number reads as 1. */
+export function unitLabel(unit: Repeat, n: number | ''): string {
+  return typeof n === 'number' && n > 1 ? `${UNITS[unit]}s` : UNITS[unit]
+}
+
+export const REPEAT_EVERY_MESSAGE = 'Repeat every needs a number from 1 to 99.'
+
+/** True when the task does not repeat, or repeats every whole number of units from 1 to 99. */
+export function repeatEveryValid(d: TaskDraft): boolean {
+  const n = d.repeatEvery
+  return !d.repeat || (typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 99)
 }
 </script>
 
@@ -34,7 +44,7 @@ const draft = defineModel<TaskDraft>({ required: true })
 watch(
   () => draft.value.due,
   (due) => {
-    if (!due) draft.value.repeat = ''
+    if (!due) draft.value = { ...draft.value, repeat: '', repeatEvery: 1 }
   },
 )
 </script>
@@ -54,12 +64,26 @@ watch(
   </label>
   <span v-if="assigneeMissing" role="alert">Choose an assignee. If the list is empty, add an account first.</span>
   <label>Due date <input v-model="draft.due" :data-testid="`${prefix}-due`" type="date" /></label>
-  <label>
-    Repeat
-    <select v-model="draft.repeat" :data-testid="`${prefix}-repeat`" :disabled="!draft.due">
-      <option v-for="(label, value) in REPEAT_LABELS" :key="value" :value="value">{{ label }}</option>
-    </select>
-  </label>
+  <div class="field-group" role="group" :aria-labelledby="`${prefix}-repeat-label`">
+    <span :id="`${prefix}-repeat-label`" class="group-label">Repeat every</span>
+    <div class="repeat-every">
+      <input
+        v-model.number="draft.repeatEvery"
+        type="number"
+        min="1"
+        max="99"
+        step="1"
+        aria-label="How many"
+        :data-testid="`${prefix}-repeat-every`"
+        :disabled="!draft.due || !draft.repeat"
+      />
+      <select v-model="draft.repeat" aria-label="Unit" :data-testid="`${prefix}-repeat`" :disabled="!draft.due">
+        <option value="">Does not repeat</option>
+        <option v-for="u in REPEAT_UNITS" :key="u" :value="u">{{ unitLabel(u, draft.repeatEvery) }}</option>
+      </select>
+    </div>
+  </div>
+  <span v-if="!repeatEveryValid(draft)" role="alert">{{ REPEAT_EVERY_MESSAGE }}</span>
   <label>
     Status
     <select v-model="draft.column" :data-testid="`${prefix}-column`">

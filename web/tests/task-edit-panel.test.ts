@@ -9,7 +9,7 @@ const accounts = [
 const names = { a1: 'Ann Lee', a2: 'Bob Ray' }
 const card = {
   id: 'L1', accountId: 'a1', title: 'Rent', description: 'Transfer', due: '2026-12-18T00:00:00.000Z',
-  column: 'doing' as const, color: '#ff0000', tracked: true, repeat: 'month' as const,
+  column: 'doing' as const, color: '#ff0000', tracked: true, repeat: 'month' as const, repeatEvery: 3,
 }
 
 function setup(over: { update?: ReturnType<typeof vi.fn>; remove?: ReturnType<typeof vi.fn> } = {}) {
@@ -29,6 +29,7 @@ describe('TaskEditPanel', () => {
     expect(value(w, 'edit-column')).toBe('doing')
     expect(value(w, 'edit-assignee')).toBe('a1')
     expect(value(w, 'edit-repeat')).toBe('month')
+    expect(value(w, 'edit-repeat-every')).toBe('3')
   })
 
   it('saves the whole task and closes when an account accepted it', async () => {
@@ -37,7 +38,7 @@ describe('TaskEditPanel', () => {
     await w.get('[data-testid="edit-form"]').trigger('submit')
     await flushPromises()
     expect(update).toHaveBeenCalledWith('L1', {
-      title: 'Rent Jan', description: 'Transfer', due: '2026-12-18', column: 'doing', assignee: 'a1', repeat: 'month',
+      title: 'Rent Jan', description: 'Transfer', due: '2026-12-18', column: 'doing', assignee: 'a1', repeat: 'month', repeatEvery: 3,
     })
     expect(w.emitted('close')).toHaveLength(1)
   })
@@ -79,6 +80,14 @@ describe('TaskEditPanel', () => {
     await flushPromises()
     expect(w.text()).toContain('Account ann@x.com could not be updated.')
     expect(w.emitted('close')).toBeUndefined()
+  })
+
+  it('refuses a repeat number outside 1 to 99', async () => {
+    const { w, update } = setup()
+    await w.get('[data-testid="edit-repeat-every"]').setValue('0')
+    await w.get('[data-testid="edit-form"]').trigger('submit')
+    expect(w.text()).toContain('Repeat every needs a number from 1 to 99.')
+    expect(update).not.toHaveBeenCalled()
   })
 
   it('requires a title', async () => {

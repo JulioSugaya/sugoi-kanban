@@ -33,7 +33,7 @@ const dayList = ref('')
 const dayCards = computed(() => calendar.days[dayList.value] ?? [])
 
 const adding = ref(false)
-const blank = (): TaskDraft => ({ title: '', description: '', due: '', column: 'todo', assignee: '', repeat: '' })
+const blank = (): TaskDraft => ({ title: '', description: '', due: '', column: 'todo', assignee: '', repeat: '', repeatEvery: 1 })
 /** Kept while the form is closed, so closing it by accident loses nothing. */
 const draft = ref<TaskDraft>(blank())
 

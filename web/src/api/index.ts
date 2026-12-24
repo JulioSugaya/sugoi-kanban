@@ -14,6 +14,8 @@ export interface NewTaskInput {
   assignee: string
   /** Needs a due date. */
   repeat?: Repeat
+  /** Each step of the series (1 to 99); goes with repeat. */
+  repeatEvery?: number
 }
 
 export interface TaskPatch {
@@ -25,6 +27,8 @@ export interface TaskPatch {
   assignee?: string
   /** null stops a repeating task. */
   repeat?: Repeat | null
+  /** Each step of the series (1 to 99); goes with repeat. */
+  repeatEvery?: number
 }
 
 const json = (body: unknown) => JSON.stringify(body)

@@ -25,7 +25,7 @@ const actionMessage = ref('That change could not be saved.')
 
 const editing = ref<BoardCard | null>(null)
 const adding = ref(false)
-const blank = (): TaskDraft => ({ title: '', description: '', due: '', column: 'todo', assignee: '', repeat: '' })
+const blank = (): TaskDraft => ({ title: '', description: '', due: '', column: 'todo', assignee: '', repeat: '', repeatEvery: 1 })
 /** Kept while the dialog is closed, so closing it by accident loses nothing. */
 const draft = ref<TaskDraft>(blank())
 

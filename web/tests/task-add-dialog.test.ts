@@ -10,7 +10,7 @@ const accounts = [
 ]
 const names = { a1: 'Ann Lee', a2: 'Bob Ray' }
 const blank = (over: Partial<TaskDraft> = {}): TaskDraft => ({
-  title: '', description: '', due: '', column: 'todo', assignee: 'a1', repeat: '', ...over,
+  title: '', description: '', due: '', column: 'todo', assignee: 'a1', repeat: '', repeatEvery: 1, ...over,
 })
 
 function setup(opts: { create?: ReturnType<typeof vi.fn>; draft?: TaskDraft } = {}) {
@@ -41,7 +41,7 @@ describe('TaskAddDialog', () => {
     const { w, create } = setup({ draft: blank({ title: 'Pills', description: 'Blue', due: '2026-12-24', repeat: 'day' }) })
     await submit(w)
     expect(create).toHaveBeenCalledWith({
-      title: 'Pills', description: 'Blue', due: '2026-12-24', column: 'todo', assignee: 'a1', repeat: 'day',
+      title: 'Pills', description: 'Blue', due: '2026-12-24', column: 'todo', assignee: 'a1', repeat: 'day', repeatEvery: 1,
     })
   })
 
@@ -81,6 +81,21 @@ describe('TaskAddDialog', () => {
     const { w } = setup({ draft: blank({ title: 'Milk' }) })
     await submit(w)
     expect(w.emitted('start')).toHaveLength(1)
+  })
+
+  it('refuses a repeat number outside 1 to 99', async () => {
+    for (const repeatEvery of ['', 0, 100, 2.5] as const) {
+      const { w, create } = setup({ draft: blank({ title: 'Pills', due: '2026-12-24', repeat: 'day', repeatEvery: repeatEvery as number }) })
+      await submit(w)
+      expect(w.text()).toContain('Repeat every needs a number from 1 to 99.')
+      expect(create).not.toHaveBeenCalled()
+    }
+  })
+
+  it('sends the repeat number with the repeat', async () => {
+    const { w, create } = setup({ draft: blank({ title: 'Plants', due: '2026-12-24', repeat: 'day', repeatEvery: 3 }) })
+    await submit(w)
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ repeat: 'day', repeatEvery: 3 }))
   })
 
   it('requires a title', async () => {

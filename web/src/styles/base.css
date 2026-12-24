@@ -94,6 +94,12 @@ form.stacked .actions { display: flex; flex-wrap: wrap; gap: var(--space-2); mar
 form.stacked .danger { margin-left: auto; }
 label { display: flex; flex-direction: column; gap: var(--space-1); font-weight: 600; }
 label :is(input, select, textarea) { width: 100%; font-weight: 400; }
+/* Two fields under one label, such as "Repeat every [2] [weeks]". */
+.field-group { display: flex; flex-direction: column; gap: var(--space-1); }
+.field-group .group-label { font-weight: 600; }
+.repeat-every { display: flex; gap: var(--space-2); }
+.repeat-every input { width: 5em; flex: none; }
+.repeat-every select { flex: 1; min-width: 0; }
 [role='alert'], .error { color: var(--color-danger); margin: var(--space-2) 0; }
 form.stacked [role='alert'] { margin: 0; }
 .badge { background: var(--status-blocked); color: var(--status-blocked-text); border-radius: var(--radius-sm); padding: 2px var(--space-2); font-size: 0.85em; }

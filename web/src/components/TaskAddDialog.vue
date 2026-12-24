@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import type { AccountResult, AccountSummary, NewTaskInput } from '../api'
 import ModalDialog from './ModalDialog.vue'
-import TaskFields, { type TaskDraft } from './TaskFields.vue'
+import TaskFields, { repeatEveryValid, type TaskDraft } from './TaskFields.vue'
 
 /**
  * The New task form. The screen owns the draft (v-model), so closing the form by accident loses nothing, and passes
@@ -46,7 +46,7 @@ async function submit() {
   const title = d.title.trim()
   titleMissing.value = !title
   assigneeMissing.value = !d.assignee
-  if (!title || !d.assignee) return
+  if (!title || !d.assignee || !repeatEveryValid(d)) return
   saving.value = true
   emit('start')
   try {
@@ -56,7 +56,7 @@ async function submit() {
       ...(d.due ? { due: d.due } : {}),
       column: d.column,
       assignee: d.assignee,
-      ...(d.repeat && d.due ? { repeat: d.repeat } : {}),
+      ...(d.repeat && d.due ? { repeat: d.repeat, repeatEvery: d.repeatEvery as number } : {}),
     })
     if (results.length > 0 && !results.some((r) => r.ok)) rejected.value = results.filter((r) => !r.ok)
     else emit('added')

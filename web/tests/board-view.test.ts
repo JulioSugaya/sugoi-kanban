@@ -351,13 +351,22 @@ describe('BoardView', () => {
     const repeating = { id: 'R1', accountId: 'a1', title: 'Rent', due: '2026-12-18', column: 'todo', color: '#ff0000', tracked: true, repeat: 'week' }
     const select = (w: Awaited<ReturnType<typeof mountView>>, prefix: string) => w.get(`select[data-testid="${prefix}-repeat"]`)
 
-    it('offers the five choices and is off until the task has a due date', async () => {
+    const every = (w: Awaited<ReturnType<typeof mountView>>, prefix: string) => w.get(`input[data-testid="${prefix}-repeat-every"]`)
+
+    it('reads "Repeat every" with units that follow the number, and is off until the task has a due date', async () => {
       const w = await mountView()
       await w.get('[data-testid="new-task"]').trigger('click')
-      expect(select(w, 'new').findAll('option').map((o) => o.text())).toEqual(['Does not repeat', 'Every day', 'Every week', 'Every month', 'Every year'])
+      expect(w.text()).toContain('Repeat every')
+      expect(select(w, 'new').findAll('option').map((o) => o.text())).toEqual(['Does not repeat', 'day', 'week', 'month', 'year'])
       expect((select(w, 'new').element as HTMLSelectElement).disabled).toBe(true)
+      expect((every(w, 'new').element as HTMLInputElement).disabled).toBe(true)
       await w.get('input[data-testid="new-due"]').setValue('2026-12-18')
       expect((select(w, 'new').element as HTMLSelectElement).disabled).toBe(false)
+      expect((every(w, 'new').element as HTMLInputElement).disabled).toBe(true)
+      await select(w, 'new').setValue('week')
+      expect((every(w, 'new').element as HTMLInputElement).disabled).toBe(false)
+      await every(w, 'new').setValue('2')
+      expect(select(w, 'new').findAll('option').map((o) => o.text())).toEqual(['Does not repeat', 'days', 'weeks', 'months', 'years'])
     })
 
     it('sends the repeat with a new task', async () => {
@@ -368,7 +377,7 @@ describe('BoardView', () => {
       await w.get('input[data-testid="new-due"]').setValue('2026-12-18')
       await select(w, 'new').setValue('month')
       await w.get('form').trigger('submit')
-      expect(spy).toHaveBeenCalledWith({ title: 'Rent', due: '2026-12-18', column: 'todo', assignee: 'a1', repeat: 'month' })
+      expect(spy).toHaveBeenCalledWith({ title: 'Rent', due: '2026-12-18', column: 'todo', assignee: 'a1', repeat: 'month', repeatEvery: 1 })
     })
 
     it('goes back to "Does not repeat" when the due date is cleared', async () => {
@@ -389,6 +398,7 @@ describe('BoardView', () => {
       await w.get('[data-testid="edit-form"]').trigger('submit')
       await flushPromises()
       expect(m.updateTask).toHaveBeenCalledWith('R1', expect.objectContaining({ due: '2026-12-18', repeat: null }))
+      expect(m.updateTask.mock.calls[0][1]).not.toHaveProperty('repeatEvery')
     })
 
     it('marks a repeating card with how often it repeats', async () => {
@@ -396,6 +406,11 @@ describe('BoardView', () => {
       const marks = w.findAll('[data-testid="repeat-mark"]')
       expect(marks).toHaveLength(1)
       expect(marks[0].attributes('title')).toBe('Repeats every week')
+    })
+
+    it('marks a card that repeats every 2 weeks', async () => {
+      const w = await mountView({ cards: [{ ...repeating, repeatEvery: 2 }] })
+      expect(w.get('[data-testid="repeat-mark"]').attributes('title')).toBe('Repeats every 2 weeks')
     })
   })
 })

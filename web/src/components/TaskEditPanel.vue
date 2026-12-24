@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import type { AccountResult, AccountSummary, BoardCard, TaskPatch } from '../api'
 import ModalDialog from './ModalDialog.vue'
-import TaskFields, { type TaskDraft } from './TaskFields.vue'
+import TaskFields, { repeatEveryValid, type TaskDraft } from './TaskFields.vue'
 
 /**
  * The side panel that edits or deletes one task. Each screen passes its own write operations, so it decides what to
@@ -30,6 +30,7 @@ const draft = ref<TaskDraft>({
   column: props.card.column,
   assignee: props.card.accountId,
   repeat: props.card.repeat ?? '',
+  repeatEvery: props.card.repeatEvery ?? 1,
 })
 
 /** A save is running; a second submit is ignored so it cannot write twice. */
@@ -57,7 +58,7 @@ async function submit() {
   const title = d.title.trim()
   titleMissing.value = !title
   assigneeMissing.value = !d.assignee
-  if (!title || !d.assignee) return
+  if (!title || !d.assignee || !repeatEveryValid(d)) return
   saving.value = true
   emit('start')
   try {
@@ -68,6 +69,7 @@ async function submit() {
       column: d.column,
       assignee: d.assignee,
       repeat: d.repeat || null,
+      ...(d.repeat ? { repeatEvery: d.repeatEvery as number } : {}),
     })
     closeUnlessRejected(results)
   } catch {
