@@ -541,7 +541,7 @@ describe("repeating tasks", () => {
     const noDue = await create({ calendar: "Home", title: "Rent", column: "todo", repeat: "month" });
     expect(noDue.statusCode).toBe(400);
     expect(noDue.json().error).toBe("A repeating task needs a due date");
-    const bad = await create({ calendar: "Home", title: "Rent", due: "2026-12-18", column: "todo", repeat: "day" });
+    const bad = await create({ calendar: "Home", title: "Rent", due: "2026-12-18", column: "todo", repeat: "hour" });
     expect(bad.json().error).toBe("Invalid repeat");
     expect(insert).not.toHaveBeenCalled();
   });
@@ -580,7 +580,7 @@ describe("repeating tasks", () => {
     expect((await send({ due: null })).json().error).toBe("A repeating task needs a due date");
     map().put("u1", { localId: "t2", calendar: "Home", column: "todo", googleIds: { a1: "g2" } });
     expect((await send({ repeat: "week" }, "t2")).json().error).toBe("A repeating task needs a due date");
-    expect((await send({ repeat: "day" }, "t2")).json().error).toBe("Invalid repeat");
+    expect((await send({ repeat: "hour" }, "t2")).json().error).toBe("Invalid repeat");
     expect(patch).not.toHaveBeenCalled();
   });
 

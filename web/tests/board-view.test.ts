@@ -351,10 +351,10 @@ describe('BoardView', () => {
     const repeating = { id: 'R1', accountId: 'a1', title: 'Rent', due: '2026-12-18', column: 'todo', color: '#ff0000', tracked: true, repeat: 'week' }
     const select = (w: Awaited<ReturnType<typeof mountView>>, prefix: string) => w.get(`select[data-testid="${prefix}-repeat"]`)
 
-    it('offers the four choices and is off until the task has a due date', async () => {
+    it('offers the five choices and is off until the task has a due date', async () => {
       const w = await mountView()
       await w.get('[data-testid="new-task"]').trigger('click')
-      expect(select(w, 'new').findAll('option').map((o) => o.text())).toEqual(['Does not repeat', 'Every week', 'Every month', 'Every year'])
+      expect(select(w, 'new').findAll('option').map((o) => o.text())).toEqual(['Does not repeat', 'Every day', 'Every week', 'Every month', 'Every year'])
       expect((select(w, 'new').element as HTMLSelectElement).disabled).toBe(true)
       await w.get('input[data-testid="new-due"]').setValue('2026-12-18')
       expect((select(w, 'new').element as HTMLSelectElement).disabled).toBe(false)

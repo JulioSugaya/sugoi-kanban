@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { isRepeat, nextDue, onSeries, REPEATS } from "../src/tasks/repeat.js";
+import { isRepeat, localToday, nextDue, onSeries, REPEATS } from "../src/tasks/repeat.js";
 
 describe("nextDue", () => {
   it("adds a week, also across a year end", () => {
@@ -23,6 +23,15 @@ describe("nextDue", () => {
     expect(nextDue("2026-01-05", "2026-01-05", "month")).toBe("2026-02-05");
   });
 
+  it("adds a day, across a month and a year end", () => {
+    expect(nextDue("2026-12-30", "2026-12-31", "day")).toBe("2027-01-01");
+    expect(nextDue("2026-02-27", "2026-02-28", "day")).toBe("2026-03-01");
+  });
+
+  it("finds the next day of a series started 40 years ago", () => {
+    expect(nextDue("1986-01-01", "2026-12-24", "day")).toBe("2026-12-25");
+  });
+
   it("finds the next date of the series after a due date moved by hand", () => {
     expect(nextDue("2026-01-05", "2026-03-20", "month")).toBe("2026-04-05");
   });
@@ -39,11 +48,27 @@ describe("onSeries", () => {
   });
 });
 
+describe("onSeries of a daily series", () => {
+  it("knows every day from the start of a daily series", () => {
+    expect(onSeries("2026-12-18", "2026-12-18", "day")).toBe(true);
+    expect(onSeries("2026-12-18", "2030-05-01", "day")).toBe(true);
+    expect(onSeries("2026-12-18", "2026-12-17", "day")).toBe(false);
+  });
+});
+
+describe("localToday", () => {
+  it("gives the local date", () => {
+    expect(localToday(new Date(2026, 11, 24, 23, 30))).toBe("2026-12-24");
+    expect(localToday(new Date(2026, 0, 5, 0, 10))).toBe("2026-01-05");
+  });
+});
+
 describe("isRepeat", () => {
-  it("accepts exactly week, month and year", () => {
-    expect(REPEATS).toEqual(["week", "month", "year"]);
+  it("accepts exactly day, week, month and year", () => {
+    expect(REPEATS).toEqual(["day", "week", "month", "year"]);
     expect(isRepeat("month")).toBe(true);
-    expect(isRepeat("day")).toBe(false);
+    expect(isRepeat("day")).toBe(true);
+    expect(isRepeat("hour")).toBe(false);
     expect(isRepeat(undefined)).toBe(false);
   });
 });

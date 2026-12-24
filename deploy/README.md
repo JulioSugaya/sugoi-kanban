@@ -45,7 +45,7 @@ Make one folder for the data and one for the backups, on two different disks. `1
 
     sudo install -d -o 1000 -g 1000 -m 700 /srv/<first-disk>/sugoi-kanban /srv/<second-disk>/sugoi-kanban-backups
 
-Fill in `.env` (`nano .env`). Take the last five values from `api/.env` on the Mac. `TOKEN_KEY` must be the same one.
+Fill in `.env` (`nano .env`). Take the last five values from `api/.env` on the Mac. `TOKEN_KEY` must be the same one. Set `TZ` to your time zone, so daily tasks roll over at your midnight.
 
 ## 5. Move the data
 

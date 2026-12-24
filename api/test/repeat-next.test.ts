@@ -69,6 +69,8 @@ function makeClients(rt: string): GoogleClients {
 }
 
 const map = () => createTaskMapRepo(db);
+/** The server's local date, as the next task sees it. */
+let today: string;
 
 beforeEach(async () => {
   db = openDatabase(":memory:");
@@ -81,8 +83,9 @@ beforeEach(async () => {
   failInserts = 0;
   listGate = undefined;
   logged = [];
+  today = "2026-12-18";
   app = Fastify();
-  const deps = { repo, db, makeClients, getUserId: () => "u1", logError: (n: string) => logged.push(n) };
+  const deps = { repo, db, makeClients, getUserId: () => "u1", logError: (n: string) => logged.push(n), today: () => today };
   registerTaskWriteRoutes(app, deps);
   registerBoardRoutes(app, deps);
   registerMonthRoutes(app, deps);
@@ -113,6 +116,32 @@ describe("next task of a repeating task", () => {
     ]);
     const nextId = map().get("u1", id)!.nextId!;
     expect(map().get("u1", nextId)).toMatchObject({ calendar: "Home", column: "todo", repeat: "month", repeatStart: "2026-12-18" });
+  });
+
+  const nextDueAfterDone = async (repeat: string) => {
+    const id = await createRent(repeat);
+    expect((await move(id, "done")).statusCode).toBe(200);
+    return inserts.map((i) => (i as { body: { due: string } }).body.due);
+  };
+
+  it("a daily task finished late is next due the day after today", async () => {
+    today = "2026-12-23";
+    expect(await nextDueAfterDone("day")).toEqual(["2026-12-24T00:00:00.000Z"]);
+  });
+
+  it("a daily task finished on its due day is next due the next day", async () => {
+    today = "2026-12-18";
+    expect(await nextDueAfterDone("day")).toEqual(["2026-12-19T00:00:00.000Z"]);
+  });
+
+  it("a daily task finished early keeps its schedule", async () => {
+    today = "2026-12-16";
+    expect(await nextDueAfterDone("day")).toEqual(["2026-12-19T00:00:00.000Z"]);
+  });
+
+  it("a weekly task finished late keeps its schedule", async () => {
+    today = "2026-12-30";
+    expect(await nextDueAfterDone("week")).toEqual(["2026-12-25T00:00:00.000Z"]);
   });
 
   it("is not created again when the task goes back to To do and to Done", async () => {

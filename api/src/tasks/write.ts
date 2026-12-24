@@ -17,6 +17,8 @@ export interface TaskWriteDeps {
   makeClients: (refreshToken: string) => GoogleClients;
   /** Receives only an error class name, never a message. Defaults to console.error. */
   logError?: (errorName: string) => void;
+  /** Today (YYYY-MM-DD) in the server's time zone. Tests inject a fixed day. */
+  today?: () => string;
 }
 
 /** Google's limit for the notes field of a task. */
@@ -62,7 +64,7 @@ function toGoogleDue(due: string): string {
 
 const NEEDS_DUE = "A repeating task needs a due date";
 
-/** Checks a repeat from a request: undefined stays undefined, anything but week, month or year is refused. */
+/** Checks a repeat from a request: undefined stays undefined, anything but day, week, month or year is refused. */
 function checkRepeat(v: unknown): Repeat | undefined {
   if (v === undefined) return undefined;
   if (!isRepeat(v)) throw new TaskInputError("Invalid repeat");

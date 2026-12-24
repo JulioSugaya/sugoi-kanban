@@ -1,6 +1,6 @@
 import { fanOut } from "../google/fanOut.js";
 import type { BoardCard } from "./board.js";
-import { nextDue } from "./repeat.js";
+import { localToday, nextDue } from "./repeat.js";
 import { createTaskMapRepo } from "./taskMap.js";
 import { insertTask, type TaskWriteDeps } from "./write.js";
 
@@ -32,7 +32,10 @@ export async function createNextTask(uid: string, localId: string, done: DoneTas
       map.releaseNext(uid, localId, nextId);
       return undefined;
     }
-    const due = `${nextDue(repeatStart, day, repeat)}T00:00:00.000Z`;
+    // A daily task finished late skips the days that were missed; the other repeats keep their schedule.
+    const today = (deps.today ?? localToday)();
+    const from = repeat === "day" && today > day ? today : day;
+    const due = `${nextDue(repeatStart, from, repeat)}T00:00:00.000Z`;
     const notes = done.notes ?? "";
     const { results, values } = await fanOut(uid, [account], deps, (a, c) =>
       insertTask(uid, calendar, { title: done.title, notes, due, column: "todo" }, a, c, deps),

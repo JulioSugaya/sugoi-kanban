@@ -14,6 +14,7 @@ export interface TaskDraft {
 
 export const REPEAT_LABELS: Record<'' | Repeat, string> = {
   '': 'Does not repeat',
+  day: 'Every day',
   week: 'Every week',
   month: 'Every month',
   year: 'Every year',

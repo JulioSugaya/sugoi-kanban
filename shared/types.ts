@@ -38,7 +38,7 @@ export interface BoardCard {
   /** True when the card has a local task id (mapped task) and can be edited or moved; absent for untracked Google tasks. */
   tracked?: boolean;
   /** How often the task comes back; absent when it does not repeat. */
-  repeat?: "week" | "month" | "year";
+  repeat?: "day" | "week" | "month" | "year";
   /** When Google says the task was finished (RFC 3339); only for completed tasks. */
   completed?: string;
 }
