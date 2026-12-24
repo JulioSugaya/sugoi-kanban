@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { COLUMNS } from '../../../shared/status'
-import type { BoardCard, ColumnId } from '../api'
+import type { BoardCard, ColumnId, NewTaskInput } from '../api'
 import { COLUMN_LABELS } from '../columns'
 import { onBoard } from '../boardFilter'
 import { displayNames } from '../names'
@@ -10,8 +10,8 @@ import { useCalendarStore } from '../stores/calendar'
 import { useAccountsStore } from '../stores/accounts'
 import CalendarPicker from '../components/CalendarPicker.vue'
 import BoardColumn from '../components/BoardColumn.vue'
-import ModalDialog from '../components/ModalDialog.vue'
-import TaskFields, { type TaskDraft } from '../components/TaskFields.vue'
+import type { TaskDraft } from '../components/TaskFields.vue'
+import TaskAddDialog from '../components/TaskAddDialog.vue'
 import TaskEditPanel from '../components/TaskEditPanel.vue'
 
 const board = useBoardStore()
@@ -22,13 +22,6 @@ const dragging = ref<BoardCard | null>(null)
 const loadError = ref(false)
 const actionError = ref(false)
 const actionMessage = ref('That change could not be saved.')
-
-/** A save is running; a second submit is ignored so it cannot write twice. */
-const saving = ref(false)
-/** The last save was rejected by every account it went to, so nothing changed and the form stays open. */
-const rejected = ref(false)
-const titleMissing = ref(false)
-const assigneeMissing = ref(false)
 
 const editing = ref<BoardCard | null>(null)
 const adding = ref(false)
@@ -78,15 +71,8 @@ async function onDrop(target: ColumnId) {
   }
 }
 
-function resetMessages() {
-  titleMissing.value = false
-  assigneeMissing.value = false
-  actionError.value = false
-  rejected.value = false
-}
-
 function openEdit(card: BoardCard) {
-  resetMessages()
+  actionError.value = false
   editing.value = card
 }
 
@@ -96,46 +82,17 @@ function onEditError(message: string) {
 }
 
 function openAdd() {
-  resetMessages()
-  if (!names.value[draft.value.assignee]) draft.value.assignee = accounts.accounts[0]?.id ?? ''
+  actionError.value = false
   adding.value = true
 }
 
-/** Validates the draft and runs `write`. True when at least one account took it, i.e. the form can close. */
-async function save(d: TaskDraft, write: (title: string) => Promise<void>): Promise<boolean> {
-  if (saving.value) return false
-  resetMessages()
-  const title = d.title.trim()
-  titleMissing.value = !title
-  assigneeMissing.value = !d.assignee
-  if (!title || !d.assignee) return false
-  actionMessage.value = 'That change could not be saved.'
-  saving.value = true
-  try {
-    await write(title)
-    rejected.value = board.results.length > 0 && !board.results.some((r) => r.ok)
-    return !rejected.value
-  } catch {
-    actionError.value = true
-    return false
-  } finally {
-    saving.value = false
-  }
+/** The store keeps the write's results after its reload, so they are read from there. */
+async function createOnBoard(input: Omit<NewTaskInput, 'calendar'>) {
+  await board.create(input)
+  return { results: board.results }
 }
 
-async function submit() {
-  const d = draft.value
-  const saved = await save(d, (title) =>
-    board.create({
-      title,
-      ...(d.description.trim() ? { description: d.description } : {}),
-      ...(d.due ? { due: d.due } : {}),
-      column: d.column,
-      assignee: d.assignee,
-      ...(d.repeat && d.due ? { repeat: d.repeat } : {}),
-    }),
-  )
-  if (!saved) return
+function onAdded() {
   adding.value = false
   draft.value = blank()
 }
@@ -158,25 +115,17 @@ onMounted(async () => {
       <button v-if="calendar.names.length" type="button" class="primary" data-testid="new-task" @click="openAdd">New task</button>
     </header>
 
-    <ModalDialog v-if="adding" title="New task" @close="adding = false">
-      <form class="stacked" @submit.prevent="submit">
-        <TaskFields
-          v-model="draft"
-          prefix="new"
-          :names="names"
-          :title-missing="titleMissing"
-          :assignee-missing="assigneeMissing"
-        />
-        <p v-if="actionError" role="alert">{{ actionMessage }}</p>
-        <template v-if="rejected">
-          <p v-for="f in failures" :key="f" role="alert">{{ f }}</p>
-        </template>
-        <div class="actions">
-          <button type="submit" :disabled="saving">Add</button>
-          <button type="button" @click="adding = false">Cancel</button>
-        </div>
-      </form>
-    </ModalDialog>
+    <TaskAddDialog
+      v-if="adding"
+      v-model="draft"
+      :names="names"
+      :accounts="accounts.accounts"
+      :create="createOnBoard"
+      @close="adding = false"
+      @added="onAdded"
+      @error="onEditError"
+      @start="actionError = false"
+    />
 
     <TaskEditPanel
       v-if="editing"

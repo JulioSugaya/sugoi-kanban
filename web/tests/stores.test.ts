@@ -119,7 +119,7 @@ describe('board store', () => {
     s.calendar = 'Home'
     m.createTask.mockResolvedValueOnce({ localId: 'n1', results: [{ accountId: 'a', ok: true }] })
     m.getBoard.mockResolvedValueOnce({ cards: [card('a', 'n1')], results: [{ accountId: 'a', ok: true }] })
-    await s.create({ title: 'x', column: 'todo', assignee: 'a' })
+    expect(await s.create({ title: 'x', column: 'todo', assignee: 'a' })).toEqual({ results: [{ accountId: 'a', ok: true }] })
     expect(m.createTask).toHaveBeenCalledWith({ calendar: 'Home', title: 'x', column: 'todo', assignee: 'a' })
     expect(s.cards.map((c) => c.id)).toEqual(['n1'])
   })

@@ -52,20 +52,16 @@ export const useBoardStore = defineStore('board', () => {
     }
   }
 
-  async function create(input: Omit<api.NewTaskInput, 'calendar'>): Promise<void> {
-    const res = await api.createTask({ ...input, calendar: calendar.value })
-    results.value = res.results
-    await load(calendar.value)
-    // load() overwrites results with the read's; keep the write's so partial failures stay visible.
-    results.value = res.results
+  async function create(input: Omit<api.NewTaskInput, 'calendar'>): Promise<{ results: AccountResult[] }> {
+    return reloadKeeping(await api.createTask({ ...input, calendar: calendar.value }))
   }
 
-  /** Reloads after a write but keeps the write's per-account results, like create(). */
+  /** Reloads after a write. load() overwrites results with the read's; keep the write's so partial failures stay visible. */
   async function reloadKeeping(res: { results: AccountResult[] }): Promise<{ results: AccountResult[] }> {
     results.value = res.results
     await load(calendar.value)
     results.value = res.results
-    return res
+    return { results: res.results }
   }
 
   async function update(localId: string, patch: api.TaskPatch): Promise<{ results: AccountResult[] }> {
