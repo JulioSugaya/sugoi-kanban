@@ -8,7 +8,7 @@ export function isRepeat(v: unknown): v is Repeat {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-const addDays = (date: string, days: number) => {
+export const addDays = (date: string, days: number) => {
   const [y, m, d] = date.split("-").map(Number);
   return new Date(Date.UTC(y, m - 1, d) + days * DAY_MS).toISOString().slice(0, 10);
 };
@@ -19,38 +19,49 @@ export function localToday(now: Date = new Date()): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
-/** The k-th date of a series starting at `start`; a day the month lacks becomes that month's last day. */
-function nthDate(start: string, k: number, repeat: Repeat): string {
-  if (repeat === "day") return addDays(start, k);
-  if (repeat === "week") return addDays(start, 7 * k);
+/** Whether `v` is a repeat step: a whole number from 1 to 99. */
+export function isRepeatEvery(v: unknown): v is number {
+  return typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 99;
+}
+
+/** Days from `a` to `b`, both YYYY-MM-DD. */
+const daysBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / DAY_MS);
+
+/**
+ * The k-th date of a series starting at `start` that steps `every` units; a day the month lacks becomes that
+ * month's last day.
+ */
+function nthDate(start: string, k: number, repeat: Repeat, every: number): string {
+  if (repeat === "day") return addDays(start, k * every);
+  if (repeat === "week") return addDays(start, 7 * k * every);
   const [y, m, d] = start.split("-").map(Number);
-  const months = repeat === "month" ? k : 12 * k;
+  const months = (repeat === "month" ? 1 : 12) * k * every;
   const first = new Date(Date.UTC(y, m - 1 + months, 1));
   const lastDay = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
   first.setUTCDate(Math.min(d, lastDay));
   return first.toISOString().slice(0, 10);
 }
 
-/** Whether `date` (YYYY-MM-DD) is one of the dates of the series that starts at `start`. */
-export function onSeries(start: string, date: string, repeat: Repeat): boolean {
-  if (repeat === "day") return date >= start;
+/** Whether `date` (YYYY-MM-DD) is one of the dates of the series that starts at `start` and steps `every` units. */
+export function onSeries(start: string, date: string, repeat: Repeat, every = 1): boolean {
+  if (repeat === "day") return date >= start && daysBetween(start, date) % every === 0;
   for (let k = 0; k <= 10_000; k++) {
-    const d = nthDate(start, k, repeat);
+    const d = nthDate(start, k, repeat, every);
     if (d >= date) return d === date;
   }
   return false;
 }
 
 /**
- * The first date of the series `start`, `start + 1 interval`, ... that is later than `current`. All dates are
+ * The first date of the series `start`, `start + every units`, ... that is later than `current`. All dates are
  * YYYY-MM-DD. Counting from the series start keeps month ends right (31 Jan, 28 Feb, 31 Mar) and lets a task
  * finished late keep its schedule.
  */
-export function nextDue(start: string, current: string, repeat: Repeat): string {
-  // Every day is on a daily series, so no counting is needed, however old the series is.
-  if (repeat === "day") return current < start ? start : addDays(current, 1);
+export function nextDue(start: string, current: string, repeat: Repeat, every = 1): string {
+  // Days are counted directly, however old the series is.
+  if (repeat === "day") return current < start ? start : addDays(start, (Math.floor(daysBetween(start, current) / every) + 1) * every);
   for (let k = 1; k <= 10_000; k++) {
-    const date = nthDate(start, k, repeat);
+    const date = nthDate(start, k, repeat, every);
     if (date > current) return date;
   }
   throw new Error("No next date found");

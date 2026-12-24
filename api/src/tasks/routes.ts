@@ -41,6 +41,7 @@ function registerRoutes(app: FastifyInstance, deps: TaskRoutesDeps): void {
       column?: ColumnId;
       assignee?: string;
       repeat?: Repeat;
+      repeatEvery?: number;
     };
     try {
       return await createTask(
@@ -53,6 +54,7 @@ function registerRoutes(app: FastifyInstance, deps: TaskRoutesDeps): void {
           column: b.column as ColumnId,
           assignee: b.assignee as string,
           repeat: b.repeat,
+          repeatEvery: b.repeatEvery,
         },
         deps,
       );

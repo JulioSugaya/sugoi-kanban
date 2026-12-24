@@ -52,5 +52,6 @@ export function openDatabase(path: string): Db {
   addColumn(db, "task_map", "repeat");
   addColumn(db, "task_map", "repeat_start");
   addColumn(db, "task_map", "next_id");
+  addColumn(db, "task_map", "repeat_every");
   return db;
 }

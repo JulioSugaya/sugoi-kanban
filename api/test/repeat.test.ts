@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { isRepeat, localToday, nextDue, onSeries, REPEATS } from "../src/tasks/repeat.js";
+import { isRepeat, isRepeatEvery, localToday, nextDue, onSeries, REPEATS } from "../src/tasks/repeat.js";
 
 describe("nextDue", () => {
   it("adds a week, also across a year end", () => {
@@ -53,6 +53,29 @@ describe("onSeries of a daily series", () => {
     expect(onSeries("2026-12-18", "2026-12-18", "day")).toBe(true);
     expect(onSeries("2026-12-18", "2030-05-01", "day")).toBe(true);
     expect(onSeries("2026-12-18", "2026-12-17", "day")).toBe(false);
+  });
+});
+
+describe("every N", () => {
+  it("steps N units", () => {
+    expect(nextDue("2026-12-18", "2026-12-18", "week", 2)).toBe("2027-01-01");
+    expect(nextDue("2026-01-31", "2026-01-31", "month", 2)).toBe("2026-03-31");
+    expect(nextDue("2026-01-31", "2026-03-31", "month", 2)).toBe("2026-05-31");
+    expect(nextDue("2028-02-29", "2028-02-29", "year", 2)).toBe("2030-02-28");
+    expect(nextDue("2026-12-18", "2026-12-19", "day", 3)).toBe("2026-12-21");
+  });
+
+  it("knows the dates of a series every N", () => {
+    expect(onSeries("2026-12-18", "2026-12-24", "day", 3)).toBe(true);
+    expect(onSeries("2026-12-18", "2026-12-23", "day", 3)).toBe(false);
+    expect(onSeries("2026-12-18", "2027-01-01", "week", 2)).toBe(true);
+    expect(onSeries("2026-12-18", "2026-12-25", "week", 2)).toBe(false);
+  });
+
+  it("isRepeatEvery accepts whole numbers from 1 to 99", () => {
+    expect(isRepeatEvery(1)).toBe(true);
+    expect(isRepeatEvery(99)).toBe(true);
+    for (const v of [0, 100, 2.5, "2", undefined]) expect(isRepeatEvery(v)).toBe(false);
   });
 });
 

@@ -1,6 +1,6 @@
 import { fanOut } from "../google/fanOut.js";
 import type { BoardCard } from "./board.js";
-import { localToday, nextDue } from "./repeat.js";
+import { addDays, localToday, nextDue } from "./repeat.js";
 import { createTaskMapRepo } from "./taskMap.js";
 import { insertTask, type TaskWriteDeps } from "./write.js";
 
@@ -35,11 +35,15 @@ export async function createNextTask(uid: string, localId: string, done: DoneTas
       map.releaseNext(uid, localId, nextId);
       return undefined;
     }
-    // A daily task finished late skips the days that were missed; the other repeats keep their schedule.
+    // A task every N days finished late comes back N days after it was finished, and its series counts from there;
+    // the other repeats keep their schedule.
+    const every = entry.repeatEvery ?? 1;
     const ticked = done.completed ? new Date(done.completed) : undefined;
     const today = ticked && !Number.isNaN(ticked.getTime()) ? localToday(ticked) : (deps.today ?? localToday)();
-    const from = repeat === "day" && today > day ? today : day;
-    const due = `${nextDue(repeatStart, from, repeat)}T00:00:00.000Z`;
+    const late = repeat === "day" && today > day;
+    const nextDay = late ? addDays(today, every) : nextDue(repeatStart, day, repeat, every);
+    const nextStart = late ? nextDay : repeatStart;
+    const due = `${nextDay}T00:00:00.000Z`;
     const notes = done.notes ?? "";
     const { results, values } = await fanOut(uid, [account], deps, (a, c) =>
       insertTask(uid, calendar, { title: done.title, notes, due, column: "todo" }, a, c, deps),
@@ -48,7 +52,8 @@ export async function createNextTask(uid: string, localId: string, done: DoneTas
       map.releaseNext(uid, localId, nextId);
       return undefined;
     }
-    map.put(uid, { localId: nextId, calendar, column: "todo", googleIds: values, repeat, repeatStart });
+    const step = every > 1 ? { repeatEvery: every } : {};
+    map.put(uid, { localId: nextId, calendar, column: "todo", googleIds: values, repeat, repeatStart: nextStart, ...step });
     return {
       id: nextId,
       accountId: account.id,
@@ -59,6 +64,7 @@ export async function createNextTask(uid: string, localId: string, done: DoneTas
       color: account.color,
       tracked: true,
       repeat,
+      ...step,
     };
   } catch (err) {
     map.releaseNext(uid, localId, nextId);

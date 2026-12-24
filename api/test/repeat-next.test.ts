@@ -91,11 +91,11 @@ beforeEach(async () => {
   registerMonthRoutes(app, deps);
 });
 
-async function createRent(repeat?: string) {
+async function createRent(repeat?: string, extra: object = {}) {
   const res = await app.inject({
     method: "POST",
     url: "/api/tasks",
-    payload: { calendar: "Home", title: "Rent", description: "Transfer", due: "2026-12-18", column: "todo", assignee: "a1", ...(repeat ? { repeat } : {}) },
+    payload: { calendar: "Home", title: "Rent", description: "Transfer", due: "2026-12-18", column: "todo", assignee: "a1", ...(repeat ? { repeat } : {}), ...extra },
   });
   inserts = [];
   return res.json().localId as string;
@@ -145,6 +145,46 @@ describe("next task of a repeating task", () => {
     today = "2026-12-24";
     await board();
     expect(inserts.map((i) => (i as { body: { due: string } }).body.due)).toEqual(["2026-12-19T00:00:00.000Z"]);
+  });
+
+  it("a task every 3 days finished late is next due 3 days after finishing, and counts from there", async () => {
+    today = "2026-12-24";
+    const id = await createRent("day", { repeatEvery: 3 });
+    await move(id, "done");
+    expect(inserts.map((i) => (i as { body: { due: string } }).body.due)).toEqual(["2026-12-27T00:00:00.000Z"]);
+    expect(map().get("u1", map().get("u1", id)!.nextId!)).toMatchObject({ repeat: "day", repeatStart: "2026-12-27", repeatEvery: 3 });
+  });
+
+  it("a task every 3 days finished on time keeps its schedule", async () => {
+    today = "2026-12-18";
+    const id = await createRent("day", { repeatEvery: 3 });
+    await move(id, "done");
+    expect(inserts.map((i) => (i as { body: { due: string } }).body.due)).toEqual(["2026-12-21T00:00:00.000Z"]);
+  });
+
+  it("a task every 2 weeks finished late keeps its schedule", async () => {
+    today = "2026-12-30";
+    const id = await createRent("week", { repeatEvery: 2 });
+    await move(id, "done");
+    expect(inserts.map((i) => (i as { body: { due: string } }).body.due)).toEqual(["2027-01-01T00:00:00.000Z"]);
+  });
+
+  it("stores the repeat number and shows it on the board card, only when above 1", async () => {
+    const id = await createRent("week", { repeatEvery: 2 });
+    expect(map().get("u1", id)).toMatchObject({ repeat: "week", repeatEvery: 2 });
+    const plain = await createRent("week");
+    expect(map().get("u1", plain)!.repeatEvery).toBeUndefined();
+    const cards = (await board()).cards as { id: string; repeatEvery?: number }[];
+    expect(cards.find((c) => c.id === id)!.repeatEvery).toBe(2);
+    expect(cards.find((c) => c.id === plain)!).not.toHaveProperty("repeatEvery");
+  });
+
+  it("a record without a number repeats every 1", async () => {
+    const id = await createRent("week", { repeatEvery: 2 });
+    db.prepare("UPDATE task_map SET repeat_every = NULL WHERE local_id = ?").run(id);
+    expect(map().get("u1", id)!.repeatEvery).toBeUndefined();
+    await move(id, "done");
+    expect(inserts.map((i) => (i as { body: { due: string } }).body.due)).toEqual(["2026-12-25T00:00:00.000Z"]);
   });
 
   it("a weekly task finished late keeps its schedule", async () => {

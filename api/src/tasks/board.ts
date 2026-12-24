@@ -5,7 +5,7 @@ import { InvalidGrantError, withGoogle, type GoogleClients } from "../google/cli
 import type { ColumnId } from "./taskMap.js";
 import { isRepeat, type Repeat } from "./repeat.js";
 import { createNextTask, type DoneTask } from "./next.js";
-import { createTaskMapRepo } from "./taskMap.js";
+import { createTaskMapRepo, everyOf } from "./taskMap.js";
 
 // Mirrors BoardCard in shared/types.ts (api/tsconfig rootDir is src/, so shared/ is not imported here).
 export interface BoardCard {
@@ -18,6 +18,8 @@ export interface BoardCard {
   color: string;
   tracked?: boolean;
   repeat?: Repeat;
+  /** Each step of a repeating task's series, in units of `repeat`; present only above 1. */
+  repeatEvery?: number;
   completed?: string;
 }
 
@@ -47,21 +49,29 @@ interface Mapped {
   localId: string;
   column: ColumnId;
   repeat?: Repeat;
+  repeatEvery?: number;
   /** True once the next task of a repeating one was created or is being created. */
   hasNext: boolean;
 }
 
 function mappedIndex(db: Db, uid: string, calendar: string): Map<string, Mapped> {
   const rows = db
-    .prepare('SELECT local_id, "column", google_ids_json, repeat, next_id FROM task_map WHERE user_id = ? AND calendar = ?')
-    .all(uid, calendar) as { local_id: string; column: string; google_ids_json: string; repeat: string | null; next_id: string | null }[];
+    .prepare('SELECT local_id, "column", google_ids_json, repeat, next_id, repeat_every FROM task_map WHERE user_id = ? AND calendar = ?')
+    .all(uid, calendar) as {
+    local_id: string;
+    column: string;
+    google_ids_json: string;
+    repeat: string | null;
+    next_id: string | null;
+    repeat_every: string | number | null;
+  }[];
   const idx = new Map<string, Mapped>();
   for (const r of rows) {
     const ids = JSON.parse(r.google_ids_json) as Record<string, string>;
     const entry: Mapped = {
       localId: r.local_id,
       column: r.column as ColumnId,
-      ...(isRepeat(r.repeat) ? { repeat: r.repeat } : {}),
+      ...(isRepeat(r.repeat) ? { repeat: r.repeat, ...everyOf(r.repeat_every) } : {}),
       hasNext: r.next_id !== null,
     };
     for (const [acct, gid] of Object.entries(ids)) idx.set(`${acct}\u0000${gid}`, entry);
@@ -121,7 +131,7 @@ async function fetchAccountCards(
           column,
           color: a.color,
           ...(mapped ? { tracked: true } : {}),
-          ...(mapped?.repeat ? { repeat: mapped.repeat } : {}),
+          ...(mapped?.repeat ? { repeat: mapped.repeat, ...(mapped.repeatEvery ? { repeatEvery: mapped.repeatEvery } : {}) } : {}),
           ...(t.status === "completed" && t.completed ? { completed: t.completed } : {}),
         });
       }

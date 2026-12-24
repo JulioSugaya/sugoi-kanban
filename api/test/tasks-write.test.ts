@@ -584,6 +584,37 @@ describe("repeating tasks", () => {
     expect(patch).not.toHaveBeenCalled();
   });
 
+  it("refuses a repeat number that is not a whole number from 1 to 99", async () => {
+    repeating();
+    for (const repeatEvery of [0, 100, 2.5, "2"]) {
+      const made = await create({ calendar: "Home", title: "Rent", due: "2026-12-18", column: "todo", repeat: "week", repeatEvery });
+      expect(made.json().error).toBe("Invalid repeat");
+      expect((await send({ due: "2026-12-18", repeat: "week", repeatEvery })).json().error).toBe("Invalid repeat");
+    }
+    expect(insert).not.toHaveBeenCalled();
+    expect(patch).not.toHaveBeenCalled();
+  });
+
+  it("keeps the series start when only the number changes and the due date is on the new series", async () => {
+    map().put("u1", { localId: "t1", calendar: "Home", column: "todo", googleIds: { a1: "g1" }, repeat: "week", repeatStart: "2026-12-18" });
+    await send({ due: "2026-12-18", repeat: "week", repeatEvery: 2 });
+    expect(map().get("u1", "t1")).toMatchObject({ repeat: "week", repeatStart: "2026-12-18", repeatEvery: 2 });
+  });
+
+  it("restarts the series when the due date is off the new series", async () => {
+    map().put("u1", { localId: "t1", calendar: "Home", column: "todo", googleIds: { a1: "g1" }, repeat: "week", repeatStart: "2026-12-18" });
+    await send({ due: "2026-12-25", repeat: "week", repeatEvery: 2 });
+    expect(map().get("u1", "t1")).toMatchObject({ repeat: "week", repeatStart: "2026-12-25", repeatEvery: 2 });
+  });
+
+  it("keeps the number when a patch leaves the repeat out, and resets it to 1 when a repeat comes without one", async () => {
+    map().put("u1", { localId: "t1", calendar: "Home", column: "todo", googleIds: { a1: "g1" }, repeat: "week", repeatStart: "2026-12-18", repeatEvery: 2 });
+    await send({ title: "Rent again" });
+    expect(map().get("u1", "t1")!.repeatEvery).toBe(2);
+    await send({ due: "2026-12-18", repeat: "week" });
+    expect(map().get("u1", "t1")!.repeatEvery).toBeUndefined();
+  });
+
   it("keeps the repeat when the task moves to another assignee", async () => {
     repeating();
     await send({ title: "Rent", description: "", due: "2026-12-18", assignee: "a2" });

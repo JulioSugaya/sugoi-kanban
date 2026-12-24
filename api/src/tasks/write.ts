@@ -4,7 +4,7 @@ import type { Db } from "../db/schema.js";
 import type { GoogleClients } from "../google/client.js";
 import { fanOut, isNotFound, SafeAccountError } from "../google/fanOut.js";
 import { ensureListId, type AccountResult } from "../calendars/api.js";
-import { isRepeat, onSeries, type Repeat } from "./repeat.js";
+import { isRepeat, isRepeatEvery, onSeries, type Repeat } from "./repeat.js";
 import { createNextTask } from "./next.js";
 import { COLUMN_IDS, createTaskMapRepo, type ColumnId, type TaskMapEntry } from "./taskMap.js";
 
@@ -83,6 +83,13 @@ function listIdFor(deps: TaskWriteDeps, uid: string, calendar: string, accountId
   return ensureListId(deps.db, uid, calendar, accountId, c);
 }
 
+/** Checks a repeat step from a request: undefined stays undefined, anything but a whole number 1 to 99 is refused. */
+function checkRepeatEvery(v: unknown): number | undefined {
+  if (v === undefined) return undefined;
+  if (!isRepeatEvery(v)) throw new TaskInputError("Invalid repeat");
+  return v;
+}
+
 function toGoogleNotes(description: unknown): string {
   if (typeof description !== "string") throw new TaskInputError("Invalid description");
   const notes = description.trim();
@@ -101,7 +108,7 @@ function requireAssignee(accounts: StoredAccount[], assignee: unknown): StoredAc
 /** Creates the task in the assignee's account only. */
 export async function createTask(
   uid: string,
-  input: { calendar: string; title: string; description?: string; due?: string; column: ColumnId; assignee: string; repeat?: Repeat },
+  input: { calendar: string; title: string; description?: string; due?: string; column: ColumnId; assignee: string; repeat?: Repeat; repeatEvery?: number },
   deps: TaskWriteDeps,
 ): Promise<{ localId: string; results: AccountResult[] }> {
   const title = typeof input.title === "string" ? input.title.trim() : "";
@@ -111,6 +118,7 @@ export async function createTask(
   if (input.due !== undefined && typeof input.due !== "string") throw new TaskInputError("Invalid due date");
   const due = input.due ? toGoogleDue(input.due) : undefined;
   const repeat = checkRepeat(input.repeat);
+  const every = checkRepeatEvery(input.repeatEvery) ?? 1;
   if (repeat && !due) throw new TaskInputError(NEEDS_DUE);
   const notes = input.description === undefined ? "" : toGoogleNotes(input.description);
   const listIds = listIdsFor(deps.db, uid, input.calendar);
@@ -129,7 +137,7 @@ export async function createTask(
       calendar: input.calendar,
       column: input.column,
       googleIds: values,
-      ...(repeat && due ? { repeat, repeatStart: due.slice(0, 10) } : {}),
+      ...(repeat && due ? { repeat, repeatStart: due.slice(0, 10), ...(every > 1 ? { repeatEvery: every } : {}) } : {}),
     });
   }
   return { localId, results };
@@ -168,6 +176,8 @@ export interface TaskPatch {
   assignee?: string;
   /** null stops a repeating task. */
   repeat?: Repeat | null;
+  /** Each step of the series (1 to 99). Sent with a repeat, it defaults to 1; left out, the task's number stays. */
+  repeatEvery?: number;
 }
 
 /** Updates the task where it lives, or moves it when the patch names another assignee. */
@@ -207,18 +217,21 @@ export async function updateTask(
   // The repeat lives only in the app. Its series restarts from a new due date; the record knows the due date only
   // while the task repeats (as repeatStart), so starting to repeat needs the due date in the same patch.
   const repeat = patch.repeat === undefined ? entry.repeat : patch.repeat === null ? undefined : checkRepeat(patch.repeat);
+  const sentEvery = checkRepeatEvery(patch.repeatEvery);
+  const oldEvery = entry.repeatEvery ?? 1;
+  const every = sentEvery ?? (patch.repeat === undefined ? oldEvery : 1);
   const knownDue = body.due !== undefined ? body.due : entry.repeatStart;
   if (repeat && !knownDue) throw new TaskInputError(NEEDS_DUE);
   // The edit form always sends the due date: one that is already a date of the same series keeps its start, so a
   // series from the 31st still returns to the 31st after its February task was edited.
   const day = knownDue?.slice(0, 10);
-  const keepsStart = repeat === entry.repeat && entry.repeatStart && day && onSeries(entry.repeatStart, day, repeat!);
+  const keepsStart = repeat === entry.repeat && entry.repeatStart && day && onSeries(entry.repeatStart, day, repeat!, every);
   const repeatStart = repeat && day ? (keepsStart ? entry.repeatStart : day) : undefined;
   const withRepeat = (e: TaskMapEntry): TaskMapEntry => {
-    const { repeat: _r, repeatStart: _s, ...rest } = e;
-    return repeat && repeatStart ? { ...rest, repeat, repeatStart } : rest;
+    const { repeat: _r, repeatStart: _s, repeatEvery: _e, ...rest } = e;
+    return repeat && repeatStart ? { ...rest, repeat, repeatStart, ...(every > 1 ? { repeatEvery: every } : {}) } : rest;
   };
-  const repeatChanged = repeat !== entry.repeat || repeatStart !== entry.repeatStart;
+  const repeatChanged = repeat !== entry.repeat || repeatStart !== entry.repeatStart || (repeat !== undefined && every !== oldEvery);
 
   const accounts = await deps.repo.list(uid);
   const owners = accounts.filter((a) => entry.googleIds[a.id]);
