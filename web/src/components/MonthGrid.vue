@@ -22,6 +22,12 @@ function onCell(e: MouseEvent, date: string) {
 
 const label = (card: BoardCard) => (card.repeat ? `↻ ${card.title}` : card.title)
 
+/** A chip in its account color; a done one gets a pale version of it from the stylesheet, with normal text. */
+const chipStyle = (card: BoardCard) =>
+  card.column === 'done' ? { '--chip-color': card.color } : { backgroundColor: card.color, color: readableText(card.color) }
+
+const pad = (n: number) => String(n).padStart(2, '0')
+
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const MAX_CHIPS = 3
 
@@ -30,11 +36,14 @@ const cells = computed(() => {
   const lead = (new Date(props.year, props.month - 1, 1).getDay() + 6) % 7
   const total = Math.ceil((lead + count) / 7) * 7
   const mm = String(props.month).padStart(2, '0')
+  // The device's date; read again whenever the month shown changes.
+  const now = new Date()
+  const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
   return Array.from({ length: total }, (_, i) => {
     const day = i - lead + 1
-    if (day < 1 || day > count) return { key: `b${i}`, day: 0, date: '', cards: [] as BoardCard[] }
+    if (day < 1 || day > count) return { key: `b${i}`, day: 0, date: '', cards: [] as BoardCard[], today: false }
     const date = `${String(props.year).padStart(4, '0')}-${mm}-${String(day).padStart(2, '0')}`
-    return { key: date, day, date, cards: props.days[date] ?? [] }
+    return { key: date, day, date, cards: props.days[date] ?? [], today: date === today }
   })
 })
 </script>
@@ -52,7 +61,8 @@ const cells = computed(() => {
       v-for="c in cells"
       :key="c.key"
       class="cell"
-      :class="{ blank: !c.day }"
+      :class="{ blank: !c.day, today: c.today }"
+      :aria-current="c.today ? 'date' : undefined"
       data-testid="cell"
       @click="onCell($event, c.date)"
     >
@@ -74,7 +84,7 @@ const cells = computed(() => {
               :class="{ done: card.column === 'done' }"
               data-testid="chip"
               :title="card.title"
-              :style="{ backgroundColor: card.color, color: readableText(card.color) }"
+              :style="chipStyle(card)"
               @click="emit('select', card)"
             >{{ label(card) }}</button>
             <div
@@ -83,7 +93,7 @@ const cells = computed(() => {
               :class="{ done: card.column === 'done' }"
               data-testid="chip"
               :title="card.title"
-              :style="{ backgroundColor: card.color, color: readableText(card.color) }"
+              :style="chipStyle(card)"
             >{{ label(card) }}</div>
           </template>
           <button

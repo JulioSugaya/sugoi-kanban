@@ -105,6 +105,27 @@ describe('CalendarView', () => {
     expect(w.findAll('[data-testid="chip"]').map((c) => c.text())).toEqual(['↻ Task 1', 'Task 2'])
   })
 
+  it('draws a done chip in a pale version of its account color, with normal text', async () => {
+    const done = { ...card('1', 'a1', '#ff0000'), column: 'done' }
+    const w = await mountView({ days: { '2026-04-10': [done, card('2', 'a1', '#ff0000')] } })
+    const [pale, full] = w.findAll('[data-testid="chip"]').map((c) => c.element as HTMLElement)
+    expect(pale.style.getPropertyValue('--chip-color')).toBe('#ff0000')
+    expect(pale.style.backgroundColor).toBe('')
+    expect(pale.style.color).toBe('')
+    expect(full.style.backgroundColor).toBe(colorOf('#ff0000'))
+  })
+
+  it('highlights today, and only today', async () => {
+    const w = await mountView()
+    const today = w.findAll('[data-testid="cell"]').filter((c) => c.classes('today'))
+    expect(today).toHaveLength(1)
+    expect(today[0].find('[data-testid="day-2026-04-15"]').exists()).toBe(true)
+    expect(today[0].attributes('aria-current')).toBe('date')
+    await w.get('[data-testid="next-month"]').trigger('click')
+    await flushPromises()
+    expect(w.findAll('[data-testid="cell"]').filter((c) => c.classes('today'))).toHaveLength(0)
+  })
+
   it('marks only finished tasks as done', async () => {
     const done = { ...card('1', 'a1', '#ff0000'), column: 'done' }
     const w = await mountView({ days: { '2026-04-10': [done, card('2', 'a1', '#ff0000')] } })
