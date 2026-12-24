@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BrandLogo from '../components/BrandLogo.vue'
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ApiError } from '../api/client'
@@ -32,7 +33,7 @@ async function submit() {
 
 <template>
   <main class="centered">
-    <h1>Sugoi Kanban</h1>
+    <h1><BrandLogo size="large" /></h1>
     <form class="stacked" @submit.prevent="submit">
       <label>
         Username

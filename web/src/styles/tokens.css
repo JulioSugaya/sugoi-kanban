@@ -11,6 +11,9 @@
 
   --color-bg: light-dark(#f6f7fb, #181b2b);
   --color-surface: light-dark(#ffffff, #262a40);
+  /* The stamp in the logo, and the tick inside it. */
+  --color-brand: light-dark(#d6362f, #ff6b61);
+  --color-brand-contrast: light-dark(#ffffff, #262a40);
   --color-column: light-dark(#eceef6, #1f2336);
   --color-hover: light-dark(#e7edfb, #343b5c);
   --color-text: light-dark(#1f2137, #e8eaf6);
